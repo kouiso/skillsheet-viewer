@@ -88,7 +88,10 @@ Origin: 2026-08-10 — example-org/example-web#3193 で `MODE: PENDING` と宣�
 - Codex へ渡す時は、このモード判定の節を prompt に**そのまま貼る**（レビューは Devin へ渡さん、kouiso 2026-11-10）。
   Codex は `.claude/skills/` を自動で読まんので、貼らんと READ-ONLY が効かん。
   貼る範囲は「## モード判定」から「### 配布」の直前まで。
-- 公開リポジトリでは Devin Review（devin-ai-integration の bot。PR 作成時に自動で走る。走らん時は PR に「/devin review」とコメントして起動する）を全 PR に使う。指摘はマージ前に直すか、返信で答える。レビュー担当は Devin Review の指摘を入力として読み、自分の判断は自分で書く（kouiso 2026-11-30「公開リポジトリはDevinReviewをガンガン使ってください」）。
+- 公開リポジトリ（`gh api repos/<owner>/<repo> -q .visibility` が `public`）の PR は、全部 Devin Review（devin-ai-integration[bot]）を通す。READ-ONLY では `/devin review` のコメントを投稿しない（PR 作成者が起動する）。
+  - 今の head に Devin Review が付いていなければ、PR に「/devin review」とコメントして起動する。自動で走るとは限らん（最近の PR には付いていない）。使えん時は Devin API の pr-reviews へ PR の URL を POST する。
+  - 指摘は、CodeRabbit の指摘も含めて、マージ前に直すか返信して resolve する。
+  - レビュー担当は Devin Review の指摘を入力として読み、自分の判断は自分で書く（kouiso 2026-11-30「公開リポジトリはDevinReviewをガンガン使ってください」）。
 
 Origin: 2026-07-30 kouiso 「review-pr なら投稿しない。pending という引数がつくと draft 投稿する
 ための今回のフローが走るというのは維持して欲しいです（codex でも cc どのアカウントでも
@@ -1073,9 +1076,9 @@ Gate requirements:
 
 **Role separation**: Coverage Matrix proves "every file × dimension was checked". Phase 3a does "each finding's catalog classification". They are NOT redundant.
 
-#### 2d — Codex adversarial cross-review (Claude subagent fallback) (mandatory — ALL scales, including Trivial)
+#### 2d — Codex adversarial cross-review (Claude subagent fallback) (mandatory — ALL scales, including Trivial; 公開リポジトリだけ例外)
 
-公開リポジトリでは、この 2d は任意。代わりに Devin Review の指摘を相互確認の入力に使う（kouiso 2026-11-30「公開リポジトリはDevinReviewをガンガン使ってください」）。
+例外: 公開リポジトリ（`gh api repos/<owner>/<repo> -q .visibility` が `public`）では、2d を省いてよい。省く時は代わりに、今の head に走った Devin Review の指摘を相互確認の入力に使い、Phase 3d に `Cross-review skipped (public repo): Devin Review @<headRefOid-short>` の1行を書く。この行がある省略は違反でも「黙って飛ばした」でもない。非公開リポジトリでは 2d は必須のまま（kouiso 2026-11-30「公開リポジトリはDevinReviewをガンガン使ってください」）。
 
 After the unified Coverage Matrix exists (2c for Small/Medium/Large; the parent's directly-produced matrix for Trivial), cross-examine the candidate findings with Codex (a second, independent engine) BEFORE Phase 3 triage; if Codex is unavailable, a fresh read-only Claude subagent that has not seen this review runs the same rounds. Purpose: (1) refute Claude-side false positives, (2) surface misses that Claude's systematic blind spots hide. Never Devin or Grok (kouiso 2026-11-10: 「devinは点検であんまりやくにたたないから君たちのチームで動いたほうがいいよ」「1でありつつclaudeかcodex」). This is the review-workflow application of `~/.claude/rules/external-delegation.md`; Codex counts toward the one-session-per-project cap.
 
@@ -1110,7 +1113,7 @@ Procedure:
 5. **Output validation**: a round counts only if the FINAL VERDICT block parses with exactly one verdict per submitted finding-id AND `NEW: <n>` equals the number of parseable same-schema NEW findings in the output. Malformed → re-prompt once with a schema reminder; still malformed → treat as transport failure (Fallback rules below), carrying forward any verdicts already obtained.
 6. **Debate loop (R2, R3)**: for each `REFUTED`, parent re-reads the actual diff lines and either concedes (drop/downgrade, record why) or rebuts with diff evidence. Re-submit ONLY contested items — but each round's prompt is self-contained: it re-references the payload files AND includes the prior round's verdict block + the parent's rebuttals (each `codex exec` run is stateless; never assume it remembers R1). R1 = initial pass; each re-submission increments R; validation re-prompts do not increment. Stop at `CONSENSUS: YES` or after R3 — surviving objections are recorded as unresolved.
 7. **Cross-review NEW findings get no privilege**: they enter Phase 3 as ordinary candidates through the same catalog match + 3-axis AND filter. After Phase 3 triage completes, sync the Coverage Matrix: every cross-new finding that SURVIVED triage gets its finding-id written into its file × dimension cell (overwriting whatever the cell said — `OK` or `N/A`); cross-new findings dropped in triage leave the matrix unchanged.
-8. **Record in Phase 3d summary** (mandatory line, citing the reviewed head SHA): `Cross-review @<headRefOid-short> (<codex|claude-subagent>): R<n> / agree X / refuted-dropped Y / cross-new Z / unresolved W` — or `Cross-review unavailable: <evidence>` when both Codex and the Claude subagent fail.
+8. **Record in Phase 3d summary** (mandatory line, citing the reviewed head SHA): `Cross-review @<headRefOid-short> (<codex|claude-subagent>): R<n> / agree X / refuted-dropped Y / cross-new Z / unresolved W` — or `Cross-review unavailable: <evidence>` when both Codex and the Claude subagent fail — or `Cross-review skipped (public repo): Devin Review @<headRefOid-short>` when 2d is skipped under the public-repo exception (unresolved W = 0 として 3e に進む)。
 9. **Unresolved objections block the hand-off, not just Approve**: a parent-written rebuttal is a
    move in the debate, never its resolution — a finding stays contested until a later round returns
    `AGREE`, or R3 ends. Until the loop terminates, Phase 3e MUST NOT take the Approve branch (4b)
@@ -1120,9 +1123,9 @@ Procedure:
    `レビュアー異議あり: <finding-id> <1行>` in the Phase 3d summary and say so unprompted in the first
    line of the hand-off; kouiso arbitrates before anything is posted.
 
-Fallback: Codex unavailable (binary absent / auth failure / 429 / cap reached / 600s-bound expiry ×2 on the same round — after the first expiry, retry that round once before declaring unavailable) → run the same rounds on a fresh read-only Claude subagent (model set explicitly) and name it in the summary line. Both unavailable → proceed with the parent's review only, but state the fallback explicitly in the Phase 3d summary, retaining any verdicts/NEW findings already validated from completed rounds. Findings still contested at the moment of fallback count toward `unresolved W` — step 9's Approve block applies to them exactly as if R3 had ended contested. NEVER silently skip 2d.
+Fallback: Codex unavailable (binary absent / auth failure / 429 / cap reached / 600s-bound expiry ×2 on the same round — after the first expiry, retry that round once before declaring unavailable) → run the same rounds on a fresh read-only Claude subagent (model set explicitly) and name it in the summary line. Both unavailable → proceed with the parent's review only, but state the fallback explicitly in the Phase 3d summary, retaining any verdicts/NEW findings already validated from completed rounds. Findings still contested at the moment of fallback count toward `unresolved W` — step 9's Approve block applies to them exactly as if R3 had ended contested. NEVER silently skip 2d（公開リポジトリの例外は上の `Cross-review skipped (public repo)` 行を書く時だけ）。
 
-**Detection heuristic (necessary, not sufficient)**: Phase 3d summary contains neither a `Cross-review @<sha>` line nor a `Cross-review unavailable:` line = violation. (The line does not prove the review was genuine — the parsed verdict blocks are the real evidence; keep them in session context.)
+**Detection heuristic (necessary, not sufficient)**: Phase 3d summary contains none of a `Cross-review @<sha>` line, a `Cross-review unavailable:` line, or a `Cross-review skipped (public repo):` line = violation. (The line does not prove the review was genuine — the parsed verdict blocks are the real evidence; keep them in session context.)
 
 #### 2e — Round-2 miss audit (mandatory when kouiso already reviewed this PR)
 
@@ -1313,7 +1316,7 @@ Cross-review @<headRefOid-short> (<codex|claude-subagent>): R<n> / agree X / ref
   - レビュアー異議あり: <finding-id> <1行>   (W ≥ 1 の場合のみ、W 行)
 ```
 
-(Codex と Claude subagent の両方が使えん時は `Cross-review` 行の代わりに `Cross-review unavailable: <evidence>` を出す — 2d 参照。)
+(Codex と Claude subagent の両方が使えん時は `Cross-review` 行の代わりに `Cross-review unavailable: <evidence>` を出す。公開リポジトリで 2d を省いた時は `Cross-review skipped (public repo): Devin Review @<headRefOid-short>` を出す — 2d 参照。)
 
 #### Phase 3e — Gate ② (posting / Approve decision)
 
@@ -1323,7 +1326,7 @@ Mechanical branch on counts (no AI judgment):
 | --- | --- |
 | `[MUST] >= 1` | Phase 4a (post all comments) |
 | `[MUST] = 0` AND `[SHOULD] >= 1` | Phase 4a (post SHOULD and below, **never Approve**) |
-| `[MUST] = 0` AND `[SHOULD] = 0` AND cross-review unresolved W = 0 | 3-option AskUserQuestion to kouiso: (1) Approve / (2) Post SUGGEST 以下 only / (3) Skip everything |
+| `[MUST] = 0` AND `[SHOULD] = 0` AND cross-review unresolved W = 0（2d を公開リポジトリの例外で省いた時も W = 0 と数える） | 3-option AskUserQuestion to kouiso: (1) Approve / (2) Post SUGGEST 以下 only / (3) Skip everything |
 | `[MUST] = 0` AND `[SHOULD] = 0` AND cross-review unresolved W ≥ 1 | NO Approve option — present the unresolved reviewer objections to kouiso for arbitration first (2d step 8) |
 
 **UI unseen = not Claude's call.** WHEN the diff touches anything rendered (component, style,
