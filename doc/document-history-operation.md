@@ -74,7 +74,7 @@ pnpm exec tsx script/history-capacity-monitor.ts --sample sample-1.json --sample
 ### 始める・止める
 
 監視は読み取りだけの単発コマンドで、常駐しない。止めるときは実行をやめるだけで、保存・履歴・権限には何も残らない。
-本番の定期実行には、読取専用の role（SELECT だけ、`default_transaction_read_only=on`）と 監視専用の Neon API キー（branch の `logical_size` を読むだけに使う）を本人の承認のうえで用意する。role とキーはまだ無い。定期実行の workflow と届け先は下の「定期実行と届け先」にあり、variable で有効にするまで動かない（#590）。
+本番の定期実行には、読取専用の role（SELECT だけ、`default_transaction_read_only=on`）と 監視専用の Neon API キー（branch の `logical_size` を読むだけに使う）を本人の承認のうえで用意する。role とキーはまだ無い。role の作成は `script/sql/install-history-monitor-role.sql`（手順は下の「有効にする」）で行う。定期実行の workflow と届け先は下の「定期実行と届け先」にあり、variable で有効にするまで動かない（#590）。
 
 全版保持に決めたので、本番の定期実行は画面を有効にする前（[document-history.md](document-history.md)「適用ゲート」の手順 4 の前）に始め、全版保持を続ける間は止めない。止まった・届かなくなったと分かったら、その日のうちに直すか、保持方針を決め直す（#575。消す・縮める方針にするなら磯貝さんの承認を近藤か芹沢を通して取る）。
 
@@ -122,6 +122,37 @@ pnpm exec tsx script/history-capacity-monitor.ts --sample sample-1.json --sample
 
 #### 有効にする（本番の窓で行う。どれも本人の承認が先）
 
+読取専用 role は `script/sql/install-history-monitor-role.sql` で作る。履歴表（`document_versions` / `deleted_documents`）の無い DB では `HISTORY_TABLES_MISSING` で止まるので、履歴の導入（[document-history.md](document-history.md)「適用ゲート」の手順 1〜3）より後に実行する。
+
+1. パスワードを生成し、0600 の私有 wrapper に次の2行を書く。パスワードは psql の引数やシェルの履歴に出さない（install-runtime-role.sql と同じ経路。読取専用でも `document_versions` にはシート本文が入る）。
+
+   ```text
+   \set monitor_password '<生成した値>'
+   \ir /absolute/path/to/script/sql/install-history-monitor-role.sql
+   ```
+
+2. 管理接続で実行する。接続文字列は引数に書かず（シェルの履歴とプロセスの引数にパスワードが出る）、0600 の service file に `[skillsheet_admin]` の節（`host` `port` `dbname` `user` `password` `sslmode`）を書いて `PGSERVICE` で指す。macOS の libpq では `sslmode=verify-full` に `sslrootcert=system` が要る環境がある。
+
+   ```sh
+   PGSERVICEFILE=<0600 の管理用 service file> PGSERVICE=skillsheet_admin \
+     psql -X -v ON_ERROR_STOP=1 \
+     -v monitor_role='history_monitor_ro' \
+     -f <wrapper のパス>
+   ```
+
+   install は冪等で、再実行は属性・membership・権限を宣言した状態（login のみ・membership なし・履歴2表の SELECT だけ・`default_transaction_read_only=on`）へ収束し、パスワードを巻き直す。巻き直したら `pg_service.conf` の secret も同じ窓で更新する。superuser など降格できない属性を持つ既存 role や、`skillsheet_private` 側に権限の残る role は、黙って直さず拒否する。
+
+3. `pg_service.conf`（0600）に `[history-monitor]` の節を作り、作った role で確かめる。確かめること: `SELECT count(*) FROM public.document_versions` が読める、`INSERT` が失敗する（READ ONLY と権限の両方で止まる）、接続し直して `SHOW transaction_read_only` が `on`。
+
+   ```sh
+   PGSERVICEFILE=<0600 の service file> PGSERVICE=history-monitor \
+     psql -X -At -c 'SHOW transaction_read_only'
+   ```
+
+   この `pg_service.conf` の中身を、そのまま secret `HISTORY_MONITOR_PG_SERVICE_CONF` に登録する。使った wrapper と service file は登録後に消す。
+
+4. 監視専用の Neon API キーは、project スコープで `history-monitor` という名前で発行する。用途は branch の `logical_size` を読むだけなので、アカウント全体のキーは使わない。
+
 | 置き場所 | 名前 | 中身 |
 | --- | --- | --- |
 | secret | `HISTORY_MONITOR_PG_SERVICE_CONF` | `pg_service.conf` の中身。節の名前は `[history-monitor]`。読取専用 role（SELECT だけ、`default_transaction_read_only=on`）で `host` `port` `dbname` `user` `password` `sslmode=require` を書く |
@@ -140,6 +171,7 @@ pnpm exec tsx script/history-capacity-monitor.ts --sample sample-1.json --sample
 ```sh
 ./script/verify-history-retention.sh            # dry-run（#576）
 ./script/verify-history-retention.sh regression # 監視と、候補を外した後の復元（#577）
+./script/verify-history-monitor-role.sh         # 監視の読取専用 role の install（#590）
 ```
 
 新規のローカル cluster（TCP 無効・Unix socket のみ）だけを使い、本番・共有 DB・DATABASE_URL には接続しない。`regression` は次を確かめる。
