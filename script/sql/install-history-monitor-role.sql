@@ -41,12 +41,16 @@ BEGIN;
 SET vars.monitor_role = :'monitor_role';
 -- superuser の管理接続では、入力判定より先にこの session の bind 値のログを止める。
 -- 判定後に server 側の設定が再読込されても、session 内の値はその再読込では戻らない。
+-- auto_explain は読み込まれていなくても set_config が通る（未読込なら単なる名前のない設定になる）。
+-- 読み込まれている時は、reload で log_min_duration を 0 にされても、この transaction の
+-- bind 付き照会が auto_explain のログ対象にならないよう、先に -1 へ固定する。
 -- 非 superuser では log_parameter_max_length を変えられないので、後段の判定へ進む。
 DO $$
 BEGIN
   IF (SELECT rolsuper FROM pg_roles WHERE rolname = current_user) THEN
     PERFORM set_config('log_parameter_max_length', '0', true);
     PERFORM set_config('log_parameter_max_length_on_error', '0', true);
+    PERFORM set_config('auto_explain.log_min_duration', '-1', true);
   END IF;
 END
 $$;

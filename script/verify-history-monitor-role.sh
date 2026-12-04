@@ -7,6 +7,7 @@
 #   - history-size-report.sql が monitor role で通り、collector が偽の Neon API まで通しで観測を書く。
 #   - 汚した状態（余分な権限・membership・INHERIT・read_only の除去）から再実行で宣言状態へ戻る。
 #   - install が設定した password で scram 認証のログインが通り、誤った password では落ちる。
+#   - superuser の管理接続では auto_explain が全件ログ（log_analyze 付き）でも install が通り、password がサーバーログに出ない。
 # 使い方: ./script/verify-history-monitor-role.sh   （PostgreSQL 16 以上の bin を PATH に置く。node_modules が要る）
 set -euo pipefail
 umask 077
@@ -427,10 +428,38 @@ for _ in 1 2 3 4 5 6 7 8 9 10; do
   fi
 done
 [[ "$wrong_password_rejected" == true ]] || { printf '誤った password が scram 反映後も拒否されない\n' >&2; exit 1; }
+# 接続失敗一般ではなく password 認証の失敗であることを確かめる（scram が反映された証拠）。
+grep -q 'password authentication failed' "$run_dir/scram-ng.log" || { printf '誤った password の拒否が password 認証の失敗ではない\n' >&2; exit 1; }
+# scram の反映を確かめた後で、正しい password でもう一度入る。反映前の trust で通った先の接続だけでは、保存された password の正しさを確かめたことにならない。
+if ! env PGSERVICEFILE="$run_dir/pg_service.conf" psql -X -q -At -v ON_ERROR_STOP=1 "service=history-monitor" \
+    -c 'SELECT 1' >"$run_dir/scram-ok-after-reload.log" 2>&1; then
+  printf 'scram 反映後に install が設定した password でログインできない\n' >&2; exit 1
+fi
 printf 'local all monitor_verify_ro trust\n' | cat - "$run_dir/data/pg_hba.conf" >"$run_dir/pg_hba.new"
 mv "$run_dir/pg_hba.new" "$run_dir/data/pg_hba.conf"
 "${admin[@]}" -c 'SELECT pg_reload_conf()' >>"$run_dir/scram-reload.log" 2>&1
 printf 'password の scram ログイン（正しい値で通り、誤った値で落ちる）: PASS\n'
+
+# ---- superuser の管理接続では auto_explain が全件ログでも、install は password をログへ出さない ----
+# 管理 role だけに auto_explain の全件ログ（Query Parameters 付き）を設定する。role の設定は reload を待たずに次の接続から効く。
+"${admin[@]}" -c "ALTER ROLE monitor_verify_admin SET session_preload_libraries = 'auto_explain'" >"$run_dir/auto-explain-on.log" 2>&1
+"${admin[@]}" -c "ALTER ROLE monitor_verify_admin SET auto_explain.log_min_duration = 0" >>"$run_dir/auto-explain-on.log" 2>&1
+"${admin[@]}" -c "ALTER ROLE monitor_verify_admin SET auto_explain.log_analyze = on" >>"$run_dir/auto-explain-on.log" 2>&1
+# 対照: 同じ設定の管理接続で bind 値付きの照会を流すと、実際に Query Parameters がログへ出る（出ない設定だと下の試験が空振りになる）。
+"${admin[@]}" >"$run_dir/auto-explain-control.log" 2>&1 <<'SQL'
+SELECT set_config('vars.auto_explain_control', $1, false)
+\bind synthetic-auto-explain-control-marker
+\g
+SQL
+grep -q 'synthetic-auto-explain-control-marker' "$run_dir/server.log" || { printf 'auto_explain の対照でログに bind 値が出ない（試験が成り立たない）\n' >&2; exit 1; }
+install_role >"$run_dir/install-auto-explain.log" 2>&1
+if grep -q 'synthetic-monitor-verify-only' "$run_dir/server.log" "$run_dir/install-auto-explain.log"; then
+  printf 'auto_explain が全件ログでも install の password がログへ出た\n' >&2; exit 1
+fi
+"${admin[@]}" -c "ALTER ROLE monitor_verify_admin RESET session_preload_libraries" >"$run_dir/auto-explain-off.log" 2>&1
+"${admin[@]}" -c "ALTER ROLE monitor_verify_admin RESET auto_explain.log_min_duration" >>"$run_dir/auto-explain-off.log" 2>&1
+"${admin[@]}" -c "ALTER ROLE monitor_verify_admin RESET auto_explain.log_analyze" >>"$run_dir/auto-explain-off.log" 2>&1
+printf 'superuser の管理接続は auto_explain が全件ログでも install が通り password はログに出ない: PASS\n'
 
 # ---- superuser にされた role は収束を試みず拒否し、失敗は rollback される ----
 "${admin[@]}" -c 'ALTER ROLE monitor_verify_ro SUPERUSER' >"$run_dir/promote.log" 2>&1
