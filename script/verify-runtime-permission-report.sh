@@ -38,15 +38,20 @@ psql "${psql_args[@]}" -v installer_file="$repo_dir/script/sql/install-runtime-r
 SQL
 
 assert_report_json() {
-  local expected="$1" label="$2" output="$3"
-  node - "$output" "$expected" "$label" <<'NODE'
+  local expected="$1" label="$2" output="$3" required_failed="${4:-}"
+  node - "$output" "$expected" "$label" "$required_failed" <<'NODE'
 const { readFileSync } = require('node:fs');
-const [reportPath, expected, label] = process.argv.slice(2);
+const [reportPath, expected, label, requiredFailed] = process.argv.slice(2);
 const report = JSON.parse(readFileSync(reportPath, 'utf8'));
 const shouldPass = expected === 'pass';
 if (report.ok !== shouldPass) {
   const failed = report.checks.filter((check) => !check.ok).map((check) => check.name);
   console.error(`${label}: expected ok=${shouldPass}, actual ok=${report.ok}, failed=${failed.join(',')}`);
+  process.exit(1);
+}
+// 狙った check で落ちたことを確かめる。別の check が落ちただけで通る試験を避ける。
+if (requiredFailed && !report.checks.some((check) => check.name === requiredFailed && !check.ok)) {
+  console.error(`${label}: expected check ${requiredFailed} to fail`);
   process.exit(1);
 }
 if (!Array.isArray(report.relations) || !Array.isArray(report.functions)) {
@@ -57,11 +62,16 @@ NODE
 }
 
 assert_report() {
-  local expected="$1" label="$2" output="$3"
+  local expected="$1" label="$2" output="$3" required_failed="${4:-}"
   psql "${psql_args[@]}" -At -v runtime_role=skillsheet_runtime \
     -f "$repo_dir/script/sql/read-runtime-permission-report.sql" >"$output"
-  assert_report_json "$expected" "$label" "$output"
+  assert_report_json "$expected" "$label" "$output" "$required_failed"
 }
+
+# 管理 role も CREATE 権を持つので、後から作る関数の組込み既定 PUBLIC EXECUTE の評価対象になる。
+# installer は reader/writer の既定しか変えないため、運用者が本番で行う是正（管理 role の
+# 既定の取消し）をここで再現し、その状態を正常の基準にする。
+psql "${psql_args[@]}" -c 'ALTER DEFAULT PRIVILEGES FOR ROLE boundary_admin REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC' >"$run_dir/remediate-admin-default-acl.log" 2>&1
 
 assert_report pass 'provisioned runtime' "$run_dir/report-pass.json"
 
@@ -127,6 +137,18 @@ psql "${psql_args[@]}" >"$run_dir/leak-builtin-default-acl-revert.log" 2>&1 <<'S
 DROP FUNCTION skillsheet_private.runtime_report_future_default();
 REVOKE CREATE ON SCHEMA skillsheet_private FROM runtime_report_future_owner;
 DROP ROLE runtime_report_future_owner;
+SQL
+
+# 関数も relation も持たず CREATE 権だけを持つ role でも、その role が後から作る関数には
+# 組込み既定の PUBLIC EXECUTE が付く。既存 object の owner だけを見ると落とせない。
+psql "${psql_args[@]}" >"$run_dir/leak-create-only-role.log" 2>&1 <<'SQL'
+CREATE ROLE runtime_report_create_only NOLOGIN;
+GRANT CREATE ON SCHEMA public TO runtime_report_create_only;
+SQL
+assert_report fail 'create-only role default acl leak' "$run_dir/report-create-only-role-leak.json" default_acl
+psql "${psql_args[@]}" >"$run_dir/leak-create-only-role-revert.log" 2>&1 <<'SQL'
+REVOKE CREATE ON SCHEMA public FROM runtime_report_create_only;
+DROP ROLE runtime_report_create_only;
 SQL
 
 # schema 別の default ACL は global/built-in を消せず追加だけ効く。外す側ではなく

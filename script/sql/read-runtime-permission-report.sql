@@ -169,19 +169,13 @@ WITH params AS (
       )) AS mismatch
   FROM membership_rows m CROSS JOIN database_fact LEFT JOIN runtime ON true
 ), default_owner_roles(owner_oid, object_type) AS (
-  SELECT p.proowner, 'f'::text
-  FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-  WHERE n.nspname IN ('public', 'skillsheet_private')
-  UNION
-  SELECT c.relowner, CASE WHEN c.relkind = 'S' THEN 'S' ELSE 'r' END::text
-  FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-  WHERE n.nspname IN ('public', 'skillsheet_private') AND c.relkind IN ('r', 'p', 'v', 'm', 'f', 'S')
-  UNION
-  SELECT d.defaclrole, d.defaclobjtype::text
-  FROM pg_default_acl d
-  LEFT JOIN pg_namespace n ON n.oid = d.defaclnamespace
-  WHERE d.defaclobjtype IN ('r', 'S', 'f')
-    AND (d.defaclnamespace = 0 OR n.nspname IN ('public', 'skillsheet_private'))
+  -- 関数や relation を1つも持たず CREATE 権だけを持つ role も、後から object を作れる。
+  -- 既存 object の owner や pg_default_acl の行から拾うと、その role の組込み既定
+  -- （関数の PUBLIC EXECUTE）を見落とすため、role 全件を型ごとに並べて CREATE 権で絞る。
+  -- pg_database_owner は DB owner が暗黙に持つ role で、object の owner にはならない。
+  SELECT r.oid, t.object_type
+  FROM pg_roles r CROSS JOIN (VALUES ('f'::text), ('r'::text), ('S'::text)) AS t(object_type)
+  WHERE r.rolname <> 'pg_database_owner'
 ), default_target_schemas(schema_oid, schema_name) AS (
   SELECT oid, nspname FROM pg_namespace WHERE nspname IN ('public', 'skillsheet_private')
 ), effective_default_acl AS (

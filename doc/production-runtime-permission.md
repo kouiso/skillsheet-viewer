@@ -73,6 +73,8 @@ PostgreSQL の default ACL では、schema 限定の `REVOKE` は組込み既定
 
 この PR では installer 側を直し、今後の導入では reader/writer 両方について全局の default ACL から PUBLIC EXECUTE を外すようにした。ただし、既に本番へ適用済みの状態を変えるには `ALTER DEFAULT PRIVILEGES` の実行が要る。これは本番書き込みなので、この PR の読み取り範囲では行っていない。
 
+report は、関数や relation を1つも持たず schema への CREATE 権だけを持つ role も、後から作る object の既定権限の評価対象にしている。DB owner や管理 role（`neondb_owner` など）も CREATE 権を持つので対象になる。installer が変えるのは reader/writer の既定だけなので、管理 role の既定を `ALTER DEFAULT PRIVILEGES FOR ROLE <管理 role> REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC` で取り消すまでは、本番の `default_acl` は合格にならない。合成 cluster の試験は、この是正を済ませた状態を正常の基準にしている。
+
 ## 今回の範囲外・残る確認
 
 - 本番には `drive_destination` table と履歴 table（`document_versions`・`deleted_documents`）がまだ無い。履歴公開関数 6 件も無い。report は missing として次を返した: `drive_destination`、`history_list`、`history_read`、`history_count_after`、`history_restore`、`deleted_document_list`、`restore_deleted_document`。これらは本番へ migration / installer を適用したあとで、同じ report をもう一度読んで確かめる。
