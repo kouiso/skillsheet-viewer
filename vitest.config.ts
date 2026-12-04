@@ -20,6 +20,8 @@ export default mergeConfig(
         '**/*.node.test.ts',
         'src/db/**',
         'script/**',
+        // python を子プロセスで呼ぶ GitHub Actions 側の試験は node 設定で回す。
+        '.github/scripts/**',
       ],
     },
   }),
