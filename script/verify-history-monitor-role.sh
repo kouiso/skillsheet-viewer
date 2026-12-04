@@ -27,7 +27,7 @@ tsx="$repo_dir/node_modules/.bin/tsx"
 
 run_dir="$(mktemp -d /tmp/skillsheet-monitor-role.XXXXXX)"
 port=55452
-fake_api_port=18766
+fake_api_port=''
 cleanup() {
   cleanup_status=0
   if [[ -n "${fake_api_pid:-}" ]] && kill -0 "$fake_api_pid" 2>/dev/null; then
@@ -76,9 +76,12 @@ SQL
 # 手順書どおりの入口: 0600 の私有 wrapper に \set と \ir を書き、psql 変数は role 名だけ渡す。
 # パスワードは合成の捨て値。wrapper の書き方が doc と違うと、doc だけ壊れても緑になるので本文の2行を固定で使う。
 write_wrapper() {
+  # psql の \ir は空白で引数を分ける。単一引用符の中の ' は2つ重ねる。
+  local escaped_repo_dir
+  escaped_repo_dir="$(printf '%s' "$repo_dir" | sed "s/'/''/g")"
   cat >"$run_dir/monitor-wrapper.psql" <<EOF
 \\set monitor_password 'synthetic-monitor-verify-only'
-\\ir $repo_dir/script/sql/install-history-monitor-role.sql
+\\ir '$escaped_repo_dir/script/sql/install-history-monitor-role.sql'
 EOF
   chmod 0600 "$run_dir/monitor-wrapper.psql"
 }
@@ -95,7 +98,10 @@ if install_role empty_verify_db >"$run_dir/install-empty.log" 2>&1; then
   printf '履歴表の無い DB で install が通った\n' >&2; exit 1
 fi
 grep -q 'HISTORY_TABLES_MISSING' "$run_dir/install-empty.log" || { printf '履歴表なしの停止理由が違う\n' >&2; exit 1; }
-if "${admin_out[@]}" -c "SELECT 1 FROM pg_roles WHERE rolname = 'monitor_verify_ro'" | grep -q 1; then
+if ! empty_role_exists="$("${admin_out[@]}" -c "SELECT EXISTS (SELECT FROM pg_roles WHERE rolname = 'monitor_verify_ro')")"; then
+  printf '失敗した install の role 照会自体が失敗した\n' >&2; exit 1
+fi
+if [[ "$empty_role_exists" != f ]]; then
   printf '失敗した install の role が残った\n' >&2; exit 1
 fi
 printf '履歴表の無い DB では HISTORY_TABLES_MISSING で停止・rollback: PASS\n'
@@ -161,7 +167,39 @@ if (r.memberships !== 1 || r.automaticMemberships !== 1 || r.dangerousMembership
 ' "$run_dir/createrole-membership.json"
 printf '非 superuser CREATEROLE 管理接続の初回・再実行（自動 ADMIN 行のみ許可）: PASS\n'
 
+# ---- role 名に大文字があっても、作成時の表記のまま初回・再実行できる ----
+install_role postgres MonitorVerifyMixed >"$run_dir/install-mixedcase-first.log" 2>&1
+install_role postgres MonitorVerifyMixed >"$run_dir/install-mixedcase-second.log" 2>&1
+printf '大文字を含む role 名の初回・再実行（作成時の表記で OID 解決）: PASS\n'
+
+# ---- 履歴2表の SELECT WITH GRANT OPTION は、非 superuser installer が剥がせない。
+# plain SELECT は許すが grant option だけは残さないので、最終検査で止まる ----
+install_role postgres monitor_verify_go_ro monitor_verify_mgr >"$run_dir/install-grantoption-first.log" 2>&1
+"${admin[@]}" -c 'GRANT SELECT ON public.document_versions TO monitor_verify_go_ro WITH GRANT OPTION' >"$run_dir/pollute-grantoption.log" 2>&1
+if install_role postgres monitor_verify_go_ro monitor_verify_mgr >"$run_dir/install-grantoption.log" 2>&1; then
+  printf '履歴表の SELECT WITH GRANT OPTION が残っても install が通った\n' >&2; exit 1
+fi
+grep -q 'MONITOR_PERMISSION_LEAK' "$run_dir/install-grantoption.log" || { printf 'grant option の停止理由が違う\n' >&2; exit 1; }
+"${admin[@]}" -c 'REVOKE GRANT OPTION FOR SELECT ON public.document_versions FROM monitor_verify_go_ro' >"$run_dir/unpollute-grantoption.log" 2>&1
+install_role postgres monitor_verify_go_ro monitor_verify_mgr >"$run_dir/install-grantoption-fixed.log" 2>&1
+printf '履歴2表の SELECT WITH GRANT OPTION は MONITOR_PERMISSION_LEAK で停止・grant option 除去後は収束: PASS\n'
+
 monitor=(psql -X -q -At -v ON_ERROR_STOP=1 -h "$run_dir" -p "$port" -U monitor_verify_ro -d postgres)
+monitor_verbose=(psql -X -q -At -v ON_ERROR_STOP=1 -v VERBOSITY=verbose -h "$run_dir" -p "$port" -U monitor_verify_ro -d postgres)
+# 接続すると既定で READ ONLY。READ ONLY は既定値なので、ACL の検査は明示した
+# READ WRITE transaction で行い、拒否が権限不足（SQLSTATE 42501）によることを見る。
+expect_sqlstate_42501() {
+  local label="$1" sql="$2" log="$3"
+  if printf '%s\n' 'START TRANSACTION READ WRITE;' "$sql;" 'ROLLBACK;' \
+    | "${monitor_verbose[@]}" >"$log" 2>&1; then
+    printf '%sが拒否されなかった\n' "$label" >&2
+    return 1
+  fi
+  if ! grep -q '42501' "$log"; then
+    printf '%sの拒否理由が SQLSTATE 42501 でない: %s\n' "$label" "$(tail -5 "$log" | tr '\n' ' ')" >&2
+    return 1
+  fi
+}
 # 接続すると既定で READ ONLY。
 [[ "$("${monitor[@]}" -c 'SHOW transaction_read_only')" == on ]] || { printf 'monitor の既定 transaction が READ ONLY でない\n' >&2; exit 1; }
 printf 'monitor 接続の既定 transaction_read_only=on: PASS\n'
@@ -169,18 +207,14 @@ printf 'monitor 接続の既定 transaction_read_only=on: PASS\n'
 # 履歴2表は SELECT できる。書込みは権限と READ ONLY の両方で止まる。
 [[ "$("${monitor[@]}" -c 'SELECT count(*) FROM public.document_versions')" == 1 ]] || { printf 'document_versions が読めない\n' >&2; exit 1; }
 [[ "$("${monitor[@]}" -c 'SELECT count(*) FROM public.deleted_documents')" == 1 ]] || { printf 'deleted_documents が読めない\n' >&2; exit 1; }
-if "${monitor[@]}" -c "INSERT INTO public.document_versions (sheet_id, owner_id, revision, title, blocks, action, transaction_id) VALUES ('dddddddd-0000-4000-8000-000000000001', 'x', 99, 'x', '[]', 'save', 101)" >"$run_dir/monitor-insert.log" 2>&1; then
-  printf 'monitor role で INSERT が通った\n' >&2; exit 1
-fi
-printf '履歴2表の SELECT 可・INSERT 拒否: PASS\n'
+expect_sqlstate_42501 'monitor role の INSERT' "INSERT INTO public.document_versions (sheet_id, owner_id, revision, title, blocks, action, transaction_id) VALUES ('dddddddd-0000-4000-8000-000000000001', 'x', 99, 'x', '[]', 'save', 101)" "$run_dir/monitor-insert.log"
+printf '履歴2表の SELECT 可・INSERT 拒否（SQLSTATE 42501）: PASS\n'
 
 # 他の表は読めない。境界の外にある auth 系・境界対象・private 台帳の代表を確かめる。
 for table in 'public.skill_sheets' 'public.blocks' 'public.skillsheet_state' 'public."user"' 'public.session' 'skillsheet_private.principals'; do
-  if "${monitor[@]}" -c "SELECT count(*) FROM $table" >"$run_dir/monitor-other.log" 2>&1; then
-    printf 'monitor role で %s が読めた\n' "$table" >&2; exit 1
-  fi
+  expect_sqlstate_42501 "monitor role の $table の読取" "SELECT count(*) FROM $table" "$run_dir/monitor-other.log"
 done
-printf '他の表（skill_sheets / blocks / skillsheet_state / auth 系 / principals）の読取拒否: PASS\n'
+printf '他の表（skill_sheets / blocks / skillsheet_state / auth 系 / principals）の読取拒否（SQLSTATE 42501）: PASS\n'
 
 # 照会 SQL が monitor role で通り、READ ONLY で版数と容量が取れる。
 "${monitor[@]}" -f "$repo_dir/script/sql/history-size-report.sql" >"$run_dir/sample-raw.json"
@@ -209,22 +243,47 @@ chmod 0600 "$run_dir/pg_service.conf"
 # 偽の Neon API。Bearer monitor-fake-key 以外は 401、正しければ logical_size を返す。
 cat >"$run_dir/fake-neon-api.mjs" <<'EOF'
 import { createServer } from 'node:http';
-createServer((req, res) => {
+import { writeFileSync } from 'node:fs';
+const server = createServer((req, res) => {
   if (req.headers.authorization === 'Bearer monitor-fake-key') {
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(JSON.stringify({ branch: { logical_size: 50782208 } }));
   } else {
     res.writeHead(401).end('unauthorized');
   }
-}).listen(18766, '127.0.0.1');
+});
+server.listen(0, '127.0.0.1', () => {
+  writeFileSync(process.argv[2], String(server.address().port));
+});
 EOF
-node "$run_dir/fake-neon-api.mjs" >"$run_dir/fake-api.log" 2>&1 &
+node "$run_dir/fake-neon-api.mjs" "$run_dir/fake-api.port" >"$run_dir/fake-api.log" 2>&1 &
 fake_api_pid=$!
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  if [[ -s "$run_dir/fake-api.port" ]]; then
+    fake_api_port="$(cat "$run_dir/fake-api.port")"
+    break
+  fi
+  if ! kill -0 "$fake_api_pid" 2>/dev/null; then break; fi
+  sleep 0.3
+done
+[[ -n "$fake_api_port" ]] || { printf '偽の Neon API の port が取れない: %s\n' "$(cat "$run_dir/fake-api.log")" >&2; exit 1; }
 # 偽 API は認証なしだと 401 を返すので、-f ではなく応答そのもの（何らかの status）で起動を見る。
 ready=false
 for _ in 1 2 3 4 5 6 7 8 9 10; do
-  code="$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$fake_api_port/" 2>/dev/null || true)"
-  [[ "$code" == 401 || "$code" == 200 ]] && { ready=true; break; }
+  if code="$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$fake_api_port/" 2>"$run_dir/curl-ready.log")"; then
+    curl_status=0
+  else
+    curl_status=$?
+  fi
+  if (( curl_status == 0 )) && [[ "$code" == 401 || "$code" == 200 ]]; then
+    ready=true
+    break
+  fi
+  # 起動直後の接続拒否（7）と timeout（28）だけ待つ。それ以外は環境・指定の失敗として残す。
+  if (( curl_status != 0 && curl_status != 7 && curl_status != 28 )); then
+    printf '偽の Neon API 起動確認の curl が失敗（exit %s）: %s\n' "$curl_status" "$(cat "$run_dir/curl-ready.log")" >&2
+    exit 1
+  fi
   sleep 0.3
 done
 [[ "$ready" == true ]] || { printf '偽の Neon API が起動しない\n' >&2; exit 1; }
@@ -290,12 +349,8 @@ if (r.readonlySettings !== 1) bad.push("READ ONLY の固定が戻っていない
 if (r.memberships !== 0) bad.push("membership が剥がれていない");
 if (bad.length) { console.error(bad.join(" / ")); process.exit(1); }
 ' "$run_dir/role-catalog-after.json"
-if "${monitor[@]}" -c "INSERT INTO public.document_versions (sheet_id, owner_id, revision, title, blocks, action, transaction_id) VALUES ('dddddddd-0000-4000-8000-000000000001', 'x', 98, 'x', '[]', 'save', 102)" >"$run_dir/converge-insert.log" 2>&1; then
-  printf '収束後も INSERT が通る\n' >&2; exit 1
-fi
-if "${monitor[@]}" -c 'SELECT count(*) FROM public.skill_sheets' >"$run_dir/converge-select.log" 2>&1; then
-  printf '収束後も skill_sheets が読める\n' >&2; exit 1
-fi
+expect_sqlstate_42501 '収束後の INSERT' "INSERT INTO public.document_versions (sheet_id, owner_id, revision, title, blocks, action, transaction_id) VALUES ('dddddddd-0000-4000-8000-000000000001', 'x', 98, 'x', '[]', 'save', 102)" "$run_dir/converge-insert.log"
+expect_sqlstate_42501 '収束後の skill_sheets の読取' 'SELECT count(*) FROM public.skill_sheets' "$run_dir/converge-select.log"
 [[ "$("${monitor[@]}" -c 'SELECT count(*) FROM public.document_versions')" == 1 ]] || { printf '収束後に履歴表が読めない\n' >&2; exit 1; }
 [[ "$("${monitor[@]}" -c 'SHOW transaction_read_only')" == on ]] || { printf 'database 固有の read_only=off が残った\n' >&2; exit 1; }
 printf '収束（余分な権限・membership・INHERIT・read_only=off を剥がして宣言状態へ）: PASS\n'
@@ -310,6 +365,24 @@ grep -q 'MONITOR_PERMISSION_LEAK' "$run_dir/install-private-leak.log" || { print
 "${admin[@]}" -c 'REVOKE USAGE ON SCHEMA skillsheet_private FROM monitor_verify_ro' >"$run_dir/unpollute-private.log" 2>&1
 install_role >"$run_dir/install-after-cleanup.log" 2>&1
 printf 'skillsheet_private 側の権限は MONITOR_PERMISSION_LEAK で停止・除去後は収束: PASS\n'
+
+# ---- public / skillsheet_private 以外のユーザー schema に残った権限も漏洩として止める ----
+"${admin[@]}" >"$run_dir/pollute-extra-schema.log" 2>&1 <<'SQL'
+CREATE SCHEMA monitor_verify_extra;
+CREATE TABLE monitor_verify_extra.secret_items (id integer);
+GRANT USAGE ON SCHEMA monitor_verify_extra TO monitor_verify_ro;
+GRANT SELECT ON monitor_verify_extra.secret_items TO monitor_verify_ro;
+SQL
+if install_role >"$run_dir/install-extra-schema-leak.log" 2>&1; then
+  printf '別 schema の表権限が残っても install が通った\n' >&2; exit 1
+fi
+grep -q 'MONITOR_PERMISSION_LEAK' "$run_dir/install-extra-schema-leak.log" || { printf '別 schema 漏洩の停止理由が違う\n' >&2; exit 1; }
+"${admin[@]}" >"$run_dir/unpollute-extra-schema.log" 2>&1 <<'SQL'
+REVOKE SELECT ON monitor_verify_extra.secret_items FROM monitor_verify_ro;
+REVOKE USAGE ON SCHEMA monitor_verify_extra FROM monitor_verify_ro;
+SQL
+install_role >"$run_dir/install-after-extra-schema-cleanup.log" 2>&1
+printf '別 schema の非履歴表権限は MONITOR_PERMISSION_LEAK で停止・除去後は収束: PASS\n'
 
 # ---- 文のログが全件記録になる設定では、password がログへ出るので入力を拒否する ----
 "${admin[@]}" -c "ALTER SYSTEM SET log_statement = 'all'" >"$run_dir/telemetry-on.log" 2>&1
@@ -338,19 +411,25 @@ printf 'log_statement=all では UNSAFE_MONITOR_PASSWORD_TELEMETRY で拒否・�
 printf 'local all monitor_verify_ro scram-sha-256\n' | cat - "$run_dir/data/pg_hba.conf" >"$run_dir/pg_hba.new"
 mv "$run_dir/pg_hba.new" "$run_dir/data/pg_hba.conf"
 "${admin[@]}" -c 'SELECT pg_reload_conf()' >"$run_dir/scram-reload.log" 2>&1
-sleep 1
 if ! env PGSERVICEFILE="$run_dir/pg_service.conf" psql -X -q -At -v ON_ERROR_STOP=1 "service=history-monitor" \
     -c 'SELECT 1' >"$run_dir/scram-ok.log" 2>&1; then
   printf 'install が設定した password で scram ログインできない\n' >&2; exit 1
 fi
-if env PGPASSWORD=wrong-synthetic-password psql -X -q -At -h "$run_dir" -p "$port" -U monitor_verify_ro -d postgres \
-    -c 'SELECT 1' >"$run_dir/scram-ng.log" 2>&1; then
-  printf '誤った password でログインできた\n' >&2; exit 1
-fi
+# reload は非同期。固定時間ではなく、誤った password が拒否されるまで期限付きで確かめる。
+wrong_password_rejected=false
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  if env PGPASSWORD=wrong-synthetic-password psql -X -q -At -h "$run_dir" -p "$port" -U monitor_verify_ro -d postgres \
+      -c 'SELECT 1' >"$run_dir/scram-ng.log" 2>&1; then
+    sleep 0.3
+  else
+    wrong_password_rejected=true
+    break
+  fi
+done
+[[ "$wrong_password_rejected" == true ]] || { printf '誤った password が scram 反映後も拒否されない\n' >&2; exit 1; }
 printf 'local all monitor_verify_ro trust\n' | cat - "$run_dir/data/pg_hba.conf" >"$run_dir/pg_hba.new"
 mv "$run_dir/pg_hba.new" "$run_dir/data/pg_hba.conf"
 "${admin[@]}" -c 'SELECT pg_reload_conf()' >>"$run_dir/scram-reload.log" 2>&1
-sleep 1
 printf 'password の scram ログイン（正しい値で通り、誤った値で落ちる）: PASS\n'
 
 # ---- superuser にされた role は収束を試みず拒否し、失敗は rollback される ----

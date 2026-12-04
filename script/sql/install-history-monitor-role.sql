@@ -11,7 +11,7 @@
 --     -f "$PRIVATE_MONITOR_WRAPPER"
 -- monitor_password は引数に置かず、0600 の私有 wrapper に次の2行を保存する:
 --   \set monitor_password '<generated>'
---   \ir /absolute/path/to/script/sql/install-history-monitor-role.sql
+--   \ir '/absolute/path/to/script/sql/install-history-monitor-role.sql'
 --
 -- monitor role は境界関数を使わず、履歴2表を直接 SELECT する（容量は
 -- pg_total_relation_size・pg_column_size で測るため、境界の公開関数では取れない）。
@@ -39,6 +39,17 @@
 BEGIN;
 -- 必須変数の入力失敗も同じ transaction を中断し、前回の値で再設定しない。
 SET vars.monitor_role = :'monitor_role';
+-- superuser の管理接続では、入力判定より先にこの session の bind 値のログを止める。
+-- 判定後に server 側の設定が再読込されても、session 内の値はその再読込では戻らない。
+-- 非 superuser では log_parameter_max_length を変えられないので、後段の判定へ進む。
+DO $$
+BEGIN
+  IF (SELECT rolsuper FROM pg_roles WHERE rolname = current_user) THEN
+    PERFORM set_config('log_parameter_max_length', '0', true);
+    PERFORM set_config('log_parameter_max_length_on_error', '0', true);
+  END IF;
+END
+$$;
 -- utility の SET へ秘密を埋め込むと PG17 の pg_stat_statements に残る。入力前に監視条件を検査する。
 \set monitor_password_input_allowed false
 -- 単位付きの表示値ではなく、pg_settings の基本単位の値で比べる。読めない設定は拒否側に倒す。
@@ -174,9 +185,16 @@ $$;
 DO $$
 DECLARE
   m record;
-  monitor_oid oid := current_setting('vars.monitor_role')::regrole;
-  installer_oid oid := current_user::regrole;
+  monitor_oid oid;
+  installer_oid oid;
 BEGIN
+  -- ::regrole は引用符の無い入力を小文字へ畳む。CREATE ROLE の %I と同じ表記で
+  -- 残るよう、catalog の rolname と完全一致で解決する。
+  SELECT oid INTO monitor_oid FROM pg_roles WHERE rolname = current_setting('vars.monitor_role');
+  SELECT oid INTO installer_oid FROM pg_roles WHERE rolname = current_user;
+  IF monitor_oid IS NULL OR installer_oid IS NULL THEN
+    RAISE EXCEPTION 'MONITOR_ROLE_RESOLUTION_FAILED' USING ERRCODE = '42704';
+  END IF;
   FOR m IN
     SELECT am.roleid, am.member AS member_oid, r.rolname AS role, me.rolname AS member,
       am.admin_option, am.set_option, am.inherit_option
@@ -214,10 +232,11 @@ BEGIN
 END
 $$;
 
--- 既定の transaction を READ ONLY に固定する。collector は PGOPTIONS でも同じ指定を
--- 付けるが、role 側にも置いて、どちらか片方だけが外れても書込み transaction が
--- 開けない状態にする（照会は READ ONLY で取る決まり: document-history-operation.md）。
--- role に残ったほかの GUC は管理者の設定として保持し、ここでは触れない。
+-- 新規 transaction の既定を READ ONLY に固定する。collector は PGOPTIONS でも同じ指定を
+-- 付けるが、role 側にも置いて、どちらか片方だけが外れても既定値は READ ONLY にする
+-- （照会は READ ONLY で取る決まり: document-history-operation.md）。これは既定値で、
+-- 明示的な READ WRITE transaction の開始を禁止するものではない。履歴表への書込みは
+-- ACL が拒否する。role に残ったほかの GUC は管理者の設定として保持し、ここでは触れない。
 DO $$
 BEGIN
   -- database 固有の設定は role 全体の設定より優先される。off が残っていると
@@ -230,45 +249,55 @@ END
 $$;
 
 -- PUBLIC 等の継承権限は直接 REVOKE だけでは消えない。共有権限を勝手に変更せず停止する。
+-- pg_catalog・information_schema は誰でも読める基盤なので対象外とし、それ以外の
+-- ユーザー schema は public / skillsheet_private に限らず検査する。
 DO $$
 DECLARE
-  monitor_oid oid := current_setting('vars.monitor_role')::regrole;
-  installer_oid oid := current_user::regrole;
+  monitor_oid oid;
+  installer_oid oid;
 BEGIN
+  SELECT oid INTO monitor_oid FROM pg_roles WHERE rolname = current_setting('vars.monitor_role');
+  SELECT oid INTO installer_oid FROM pg_roles WHERE rolname = current_user;
+  IF monitor_oid IS NULL OR installer_oid IS NULL THEN
+    RAISE EXCEPTION 'MONITOR_ROLE_RESOLUTION_FAILED' USING ERRCODE = '42704';
+  END IF;
   IF EXISTS (SELECT FROM pg_auth_members am
     WHERE (am.member = monitor_oid OR am.roleid = monitor_oid)
       AND NOT (am.roleid = monitor_oid AND am.member = installer_oid
         AND am.admin_option AND NOT am.set_option AND NOT am.inherit_option))
-    -- 履歴2表には SELECT 以外を持たない。
-    OR has_table_privilege(monitor_oid, 'public.document_versions', 'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
-    OR has_table_privilege(monitor_oid, 'public.deleted_documents', 'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
-    OR has_any_column_privilege(monitor_oid, 'public.document_versions', 'INSERT,UPDATE,REFERENCES')
-    OR has_any_column_privilege(monitor_oid, 'public.deleted_documents', 'INSERT,UPDATE,REFERENCES')
+    -- 履歴2表には SELECT 以外を持たない。読取権限を他 role へ配れる SELECT WITH GRANT OPTION も残さない。
+    OR has_table_privilege(monitor_oid, 'public.document_versions', 'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,SELECT WITH GRANT OPTION')
+    OR has_table_privilege(monitor_oid, 'public.deleted_documents', 'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,SELECT WITH GRANT OPTION')
+    OR has_any_column_privilege(monitor_oid, 'public.document_versions', 'INSERT,UPDATE,REFERENCES,SELECT WITH GRANT OPTION')
+    OR has_any_column_privilege(monitor_oid, 'public.deleted_documents', 'INSERT,UPDATE,REFERENCES,SELECT WITH GRANT OPTION')
     -- 履歴2表以外は、view・matview・foreign table・列 ACL も含め一切持たない。
     OR EXISTS (SELECT FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-      WHERE n.nspname IN ('public','skillsheet_private') AND c.relkind IN ('r','p','v','m','f')
+      WHERE n.nspname <> 'information_schema' AND n.nspname !~ '^pg_' AND c.relkind IN ('r','p','v','m','f')
         AND NOT (n.nspname = 'public' AND c.relname IN ('document_versions','deleted_documents'))
         AND (has_table_privilege(monitor_oid, c.oid, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
           OR has_any_column_privilege(monitor_oid, c.oid, 'SELECT,INSERT,UPDATE,REFERENCES')))
     -- sequence だけに見せる。CASE を外すと planner が filter より先に関数を評価し、
     -- sequence でない行（toast 等）で "is not a sequence" になる。
     OR EXISTS (SELECT FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-      WHERE n.nspname IN ('public','skillsheet_private') AND c.relkind = 'S'
+      WHERE n.nspname <> 'information_schema' AND n.nspname !~ '^pg_' AND c.relkind = 'S'
         AND CASE WHEN c.relkind = 'S' THEN has_sequence_privilege(monitor_oid, c.oid, 'SELECT,USAGE,UPDATE') ELSE false END)
     OR EXISTS (SELECT FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-      WHERE n.nspname IN ('public','skillsheet_private') AND has_function_privilege(monitor_oid, p.oid, 'EXECUTE')
+      WHERE n.nspname <> 'information_schema' AND n.nspname !~ '^pg_' AND has_function_privilege(monitor_oid, p.oid, 'EXECUTE')
         AND (n.nspname = 'skillsheet_private' OR p.prosecdef))
     -- 明示された将来テーブル/sequence への自動 grant も、role/PUBLIC 経由の漏洩として停止する。
     OR EXISTS (SELECT FROM pg_default_acl d
       LEFT JOIN pg_namespace n ON n.oid = d.defaclnamespace
       CROSS JOIN LATERAL aclexplode(d.defaclacl) a
-      WHERE d.defaclobjtype IN ('r','S') AND (d.defaclnamespace = 0 OR n.nspname IN ('public','skillsheet_private'))
+      WHERE d.defaclobjtype IN ('r','S')
+        AND (d.defaclnamespace = 0 OR (n.nspname <> 'information_schema' AND n.nspname !~ '^pg_'))
         AND a.grantee IN (0, monitor_oid)
         AND a.privilege_type IN ('SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER','MAINTAIN','USAGE'))
     OR has_database_privilege(monitor_oid, current_database(), 'CREATE')
     OR has_schema_privilege(monitor_oid, 'public', 'CREATE')
-    OR has_schema_privilege(monitor_oid, 'skillsheet_private', 'USAGE,CREATE')
-    -- 宣言した READ ONLY の固定が残っていない時も停止する（照会が writable になるため）。
+    OR EXISTS (SELECT FROM pg_namespace n
+      WHERE n.nspname <> 'information_schema' AND n.nspname !~ '^pg_' AND n.nspname <> 'public'
+        AND has_schema_privilege(monitor_oid, n.oid, 'USAGE,CREATE'))
+    -- 宣言した READ ONLY の固定が残っていない時も停止する（照会の既定が writable になるため）。
     OR NOT EXISTS (SELECT FROM pg_db_role_setting s
       WHERE s.setrole = monitor_oid AND s.setdatabase = 0
         AND 'default_transaction_read_only=on' = ANY (s.setconfig)) THEN
@@ -279,7 +308,7 @@ BEGIN
   -- MAINTAIN は PG17 で追加されたため、PG16 では評価しない。
   IF current_setting('server_version_num')::integer >= 170000 THEN
     IF EXISTS (SELECT FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-      WHERE n.nspname IN ('public','skillsheet_private') AND c.relkind IN ('r','p','v','m','f')
+      WHERE n.nspname <> 'information_schema' AND n.nspname !~ '^pg_' AND c.relkind IN ('r','p','v','m','f')
         AND has_table_privilege(monitor_oid, c.oid, 'MAINTAIN')) THEN
       RAISE EXCEPTION 'MONITOR_PERMISSION_LEAK' USING ERRCODE = '42501';
     END IF;

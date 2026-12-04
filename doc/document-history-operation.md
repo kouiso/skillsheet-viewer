@@ -128,7 +128,7 @@ pnpm exec tsx script/history-capacity-monitor.ts --sample sample-1.json --sample
 
    ```text
    \set monitor_password '<生成した値>'
-   \ir /absolute/path/to/script/sql/install-history-monitor-role.sql
+   \ir '/absolute/path/to/script/sql/install-history-monitor-role.sql'
    ```
 
 2. 管理接続で実行する。接続文字列は引数に書かず（シェルの履歴とプロセスの引数にパスワードが出る）、0600 の service file に `[skillsheet_admin]` の節（`host` `port` `dbname` `user` `password` `sslmode`）を書いて `PGSERVICE` で指す。macOS の libpq では `sslmode=verify-full` に `sslrootcert=system` が要る環境がある。
@@ -140,9 +140,11 @@ pnpm exec tsx script/history-capacity-monitor.ts --sample sample-1.json --sample
      -f <wrapper のパス>
    ```
 
-   install は冪等で、再実行は属性・membership・権限を宣言した状態（login のみ・membership なし・履歴2表の SELECT だけ・`default_transaction_read_only=on`）へ収束し、パスワードを巻き直す。巻き直したら `pg_service.conf` の secret も同じ窓で更新する。superuser など降格できない属性を持つ既存 role や、`skillsheet_private` 側に権限の残る role は、黙って直さず拒否する。
+   install は冪等で、再実行は属性・membership・権限を宣言した状態（login のみ・membership は下記の自動付与だけ・履歴2表の SELECT だけ・`default_transaction_read_only=on`）へ収束し、パスワードを巻き直す。非 superuser の CREATEROLE 管理接続では、PostgreSQL が作成者へ自動で付ける `ADMIN` だけ・`SET` なし・`INHERIT` なしの membership 1行は剥がせないので例外的に残る。巻き直したら `pg_service.conf` の secret も同じ窓で更新する。superuser など降格できない属性を持つ既存 role や、`skillsheet_private` 側に権限の残る role は、黙って直さず拒否する。
 
-3. `pg_service.conf`（0600）に `[history-monitor]` の節を作り、作った role で確かめる。確かめること: `SELECT count(*) FROM public.document_versions` が読める、`INSERT` が失敗する（READ ONLY と権限の両方で止まる）、接続し直して `SHOW transaction_read_only` が `on`。
+   管理接続が superuser の時は、install が session 内で `log_parameter_max_length` と `log_parameter_max_length_on_error` を 0 にしてからパスワードを読む。superuser ではない時はこの予防が効かないので、install の実行中は PostgreSQL の設定ファイルを変えず、`pg_reload_conf()` や server の reload も行わない。設定の再読込が入ると、入力前の判定と実際のログ設定がずれてパスワードがサーバーログへ残る経路が残る。
+
+3. `pg_service.conf`（0600）に `[history-monitor]` の節を作り、作った role で確かめる。確かめること: `SELECT count(*) FROM public.document_versions` が読める、明示的な `READ WRITE` transaction でも `INSERT` が権限不足で失敗する、接続し直して `SHOW transaction_read_only` が `on`。
 
    ```sh
    PGSERVICEFILE=<0600 の service file> PGSERVICE=history-monitor \
