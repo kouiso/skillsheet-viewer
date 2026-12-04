@@ -37,10 +37,8 @@ psql "${psql_args[@]}" -v installer_file="$repo_dir/script/sql/install-runtime-r
 \i :installer_file
 SQL
 
-assert_report() {
+assert_report_json() {
   local expected="$1" label="$2" output="$3"
-  psql "${psql_args[@]}" -At -v runtime_role=skillsheet_runtime \
-    -f "$repo_dir/script/sql/read-runtime-permission-report.sql" >"$output"
   node - "$output" "$expected" "$label" <<'NODE'
 const { readFileSync } = require('node:fs');
 const [reportPath, expected, label] = process.argv.slice(2);
@@ -58,11 +56,34 @@ if (!Array.isArray(report.relations) || !Array.isArray(report.functions)) {
 NODE
 }
 
+assert_report() {
+  local expected="$1" label="$2" output="$3"
+  psql "${psql_args[@]}" -At -v runtime_role=skillsheet_runtime \
+    -f "$repo_dir/script/sql/read-runtime-permission-report.sql" >"$output"
+  assert_report_json "$expected" "$label" "$output"
+}
+
 assert_report pass 'provisioned runtime' "$run_dir/report-pass.json"
+
+# 接続側の search_path に skillsheet_private があっても、関数識別と owner 期待値がずれないこと。
+psql "${psql_args[@]}" -At -v runtime_role=skillsheet_runtime >"$run_dir/report-private-search-path.json" <<SQL
+SET search_path = skillsheet_private, pg_catalog;
+\i $repo_dir/script/sql/read-runtime-permission-report.sql
+SQL
+assert_report_json pass 'private search_path' "$run_dir/report-private-search-path.json"
 
 psql "${psql_args[@]}" -c 'GRANT SELECT ON public.skill_sheets TO skillsheet_runtime' >"$run_dir/leak-table.log" 2>&1
 assert_report fail 'direct table leak' "$run_dir/report-table-leak.json"
 psql "${psql_args[@]}" -c 'REVOKE SELECT ON public.skill_sheets FROM skillsheet_runtime' >"$run_dir/leak-table-revert.log" 2>&1
+
+# PostgreSQL は列の無い table を許す。列集計へ inner join すると table 権限の漏れを
+# 見落とすため、この形を直接外れ値として確かめる。
+psql "${psql_args[@]}" >"$run_dir/leak-empty-table.log" 2>&1 <<'SQL'
+CREATE TABLE public.runtime_report_empty();
+GRANT SELECT ON public.runtime_report_empty TO skillsheet_runtime;
+SQL
+assert_report fail 'empty-column table leak' "$run_dir/report-empty-table-leak.json"
+psql "${psql_args[@]}" -c 'DROP TABLE public.runtime_report_empty' >"$run_dir/leak-empty-table-revert.log" 2>&1
 
 psql "${psql_args[@]}" -c 'GRANT EXECUTE ON FUNCTION skillsheet_private.checked_blocks(jsonb) TO skillsheet_runtime' >"$run_dir/leak-function.log" 2>&1
 assert_report fail 'internal function leak' "$run_dir/report-function-leak.json"
@@ -91,5 +112,28 @@ SQL
 assert_report fail 'public security definer leak' "$run_dir/report-public-definer-leak.json"
 psql "${psql_args[@]}" -c 'DROP FUNCTION public.runtime_report_definer_leak()' >"$run_dir/leak-public-definer-revert.log" 2>&1
 
+# pg_default_acl に行が無い owner でも、関数の組込み既定は PUBLIC EXECUTE を持つ。
+# 既存関数を個別に REVOKE しただけの状態を正常と誤認しないことを確かめる。
+psql "${psql_args[@]}" >"$run_dir/leak-builtin-default-acl.log" 2>&1 <<'SQL'
+CREATE ROLE runtime_report_future_owner NOLOGIN;
+GRANT CREATE ON SCHEMA skillsheet_private TO runtime_report_future_owner;
+CREATE FUNCTION skillsheet_private.runtime_report_future_default() RETURNS void
+LANGUAGE sql AS $$ SELECT $$;
+ALTER FUNCTION skillsheet_private.runtime_report_future_default() OWNER TO runtime_report_future_owner;
+REVOKE EXECUTE ON FUNCTION skillsheet_private.runtime_report_future_default() FROM PUBLIC;
+SQL
+assert_report fail 'built-in default acl leak' "$run_dir/report-builtin-default-acl-leak.json"
+psql "${psql_args[@]}" >"$run_dir/leak-builtin-default-acl-revert.log" 2>&1 <<'SQL'
+DROP FUNCTION skillsheet_private.runtime_report_future_default();
+REVOKE CREATE ON SCHEMA skillsheet_private FROM runtime_report_future_owner;
+DROP ROLE runtime_report_future_owner;
+SQL
+
+# schema 別の default ACL は global/built-in を消せず追加だけ効く。外す側ではなく
+# 付与側へ倒れた時に検知できることを確かめる。
+psql "${psql_args[@]}" -c 'ALTER DEFAULT PRIVILEGES FOR ROLE skillsheet_document_reader IN SCHEMA skillsheet_private GRANT EXECUTE ON FUNCTIONS TO PUBLIC' >"$run_dir/leak-schema-default-acl.log" 2>&1
+assert_report fail 'schema default acl additive leak' "$run_dir/report-schema-default-acl-leak.json"
+psql "${psql_args[@]}" -c 'ALTER DEFAULT PRIVILEGES FOR ROLE skillsheet_document_reader IN SCHEMA skillsheet_private REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC' >"$run_dir/leak-schema-default-acl-revert.log" 2>&1
+
 assert_report pass 'reverted runtime' "$run_dir/report-reverted-pass.json"
-printf 'runtime実効権限reportの正常・table/function/attribute/membership/public definer漏れ検知: PASS\n'
+printf 'runtime実効権限reportの正常・table/function/attribute/membership/public definer/default ACL漏れ検知: PASS\n'

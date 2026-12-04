@@ -2,9 +2,13 @@
 
 #596 のうち、既定シート不正時の回帰試験は PR #600 で入っている。この文書は残りの「本番 DB の接続先・owner・実効権限」を、書き込みなしで確かめた記録。
 
+> [!WARNING]
+> 2026-12-04 の再照会では、既存 object の権限は期待どおりだったが、将来 `skillsheet_document_reader` が `skillsheet_private` に作る関数へ PostgreSQL の組込み既定で PUBLIC EXECUTE が付く状態だった。本番への是正は書き込みになるためこの PR では行っていない。
+
 ## 照会の条件
 
-- 実施: 2026-12-02 18:15 UTC（2026-12-03 03:15 JST）
+- 初回: 2026-12-02 18:15 UTC（2026-12-03 03:15 JST）
+- 再照会: 2026-12-04 07:30 UTC（2026-12-04 16:30 JST）。初回の SQL は default ACL の組込み既定を見落としていたため、修正後の SQL で読み直した
 - Neon project: `cool-boat-26004396`
 - branch: `main`（`br-empty-forest-aqe1538i`）
 - database: `neondb`
@@ -18,7 +22,7 @@
 
 ## 結果
 
-`report.ok=true`。report の 13 項目（role 属性・membership・database/schema/table/column/sequence/function 権限・PUBLIC EXECUTE・public schema の SECURITY DEFINER 関数・default ACL・principal 写像・runtime の object 所有）はすべて合格だった。public schema には SECURITY DEFINER 関数が無かった。
+`report.ok=false`。13 項目中 12 項目は合格で、`default_acl` だけが不合格だった。public schema には SECURITY DEFINER 関数が無かった。
 
 ### 接続先と owner
 
@@ -48,7 +52,7 @@
 | 認証・OAuth・閲覧制限の 13 table | SELECT・INSERT・UPDATE・DELETE だけあり、TRUNCATE・REFERENCES・TRIGGER・MAINTAIN はなし |
 | `public.skill_sheets` / `public.blocks` / `public.skillsheet_state` / `skillsheet_private.principals` / `public.real_volume_demo_fixtures` | table・column の両方で runtime の権限なし |
 | sequence | public・skillsheet_private に存在しない。漏れもなし |
-| default ACL | runtime または PUBLIC への将来 object の自動付与なし |
+| default ACL | **不合格**。`skillsheet_document_reader` が `skillsheet_private` に今後作る関数へ PUBLIC EXECUTE が付く |
 
 対象の 13 table は `user`・`session`・`account`・`verification`・`jwks`・`viewer_login_attempt`・`oauth_client`・`oauth_client_assertion`・`oauth_client_resource`・`oauth_consent`・`oauth_access_token`・`oauth_refresh_token`・`oauth_resource`。
 
@@ -63,15 +67,22 @@
 | `skillsheet_private.delete_sheet(uuid,text,text)` | `skillsheet_document_writer` | true | true | false |
 | `skillsheet_private.checked_blocks(jsonb)` | `skillsheet_document_writer` | false | false | false |
 
+### default ACL の不合格
+
+PostgreSQL の default ACL では、schema 限定の `REVOKE` は組込み既定の PUBLIC EXECUTE を消せない。実際の catalog にも runtime/PUBLIC へ権限を足す明示行は無かったが、行が無い場合の組込み既定まで計算すると、`skillsheet_document_reader` が `skillsheet_private` に作る将来の関数には PUBLIC EXECUTE が付く。
+
+この PR では installer 側を直し、今後の導入では reader/writer 両方について全局の default ACL から PUBLIC EXECUTE を外すようにした。ただし、既に本番へ適用済みの状態を変えるには `ALTER DEFAULT PRIVILEGES` の実行が要る。これは本番書き込みなので、この PR の読み取り範囲では行っていない。
+
 ## 今回の範囲外・残る確認
 
 - 本番には `drive_destination` table と履歴 table（`document_versions`・`deleted_documents`）がまだ無い。履歴公開関数 6 件も無い。report は missing として次を返した: `drive_destination`、`history_list`、`history_read`、`history_count_after`、`history_restore`、`deleted_document_list`、`restore_deleted_document`。これらは本番へ migration / installer を適用したあとで、同じ report をもう一度読んで確かめる。
+- 本番の default ACL を直すかどうかは、本番書き込みを伴う別の運用判断。直したあとで同じ report を読み、`default_acl` が合格へ戻ることを確かめる。
 - 照会には管理接続 `neondb_owner` を使った。Vercel Production の `DATABASE_URL` の実値は読んでいないため、アプリのデプロイが実際に `skillsheet_runtime` で接続しているかは、この記録だけでは証明しない。ここで確かめたのは、本番 DB 上の `skillsheet_runtime` の実効権限と owner の状態。
 - `pg_stat_activity` の瞬時値はデプロイの接続 role の証明に使わない。serverless / pooler の待機接続が無い時に見えないため。
 
 ## 再現手順
 
-合成 cluster では `script/verify-runtime-permission-report.sh` が、正常時に report が通ること、table/function/role attribute/membership/public schema の SECURITY DEFINER 関数への EXECUTE の漏れをそれぞれ落とすことを確かめる。CI では `.github/ci/run.sh` の `history-db` 段に入っている。
+合成 cluster では `script/verify-runtime-permission-report.sh` が、正常時に report が通ること、table/function/role attribute/membership/public schema の SECURITY DEFINER 関数への EXECUTE・列の無い table・search_path・default ACL の漏れをそれぞれ落とすことを確かめる。CI では `.github/ci/run.sh` の `history-db` 段に入っている。
 
 本番へ再照会するときは、接続文字列を引数へ書かず、権限 600 の service file にして `sslmode=verify-full` で接続する。macOS の libpq では `sslrootcert=system` が要る環境がある。
 

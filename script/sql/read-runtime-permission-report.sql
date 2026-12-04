@@ -68,9 +68,11 @@ WITH params AS (
 ), relation_report AS (
   SELECT t.relation_name, t.owner_name, t.relkind, t.expects_runtime_dml,
     t.unexpected_table_privileges, t.missing_table_privileges,
-    c.unexpected_column_privileges, c.missing_column_privileges,
+    COALESCE(c.unexpected_column_privileges, '[]'::jsonb) AS unexpected_column_privileges,
+    COALESCE(c.missing_column_privileges, '[]'::jsonb) AS missing_column_privileges,
     NOT COALESCE(t.table_mismatch, false) AND NOT COALESCE(c.column_mismatch, false) AS ok
-  FROM table_summary t JOIN column_summary c USING (oid, relation_name)
+  -- 列を持たない table でも table 権限の漏れを落とさない。列側の集計は無くてよい。
+  FROM table_summary t LEFT JOIN column_summary c USING (oid, relation_name)
 ), expected_runtime_functions(function_signature) AS (
   VALUES
     ('skillsheet_private.read_snapshot(uuid,text)'),
@@ -85,7 +87,12 @@ WITH params AS (
     ('skillsheet_private.deleted_document_list(text)'),
     ('skillsheet_private.restore_deleted_document(uuid,text,text)')
 ), function_scope AS (
-  SELECT p.oid, p.oid::regprocedure::text AS function_signature, p.proname,
+  -- regprocedure の表示は search_path で schema 名が消える。owner 判定と同じ文字列が
+  -- 接続環境で変わらないよう、schema 付きの識別子へ組み立て直す。
+  SELECT p.oid,
+    quote_ident(n.nspname) || '.' || quote_ident(p.proname)
+      || '(' || replace(oidvectortypes(p.proargtypes), ', ', ',') || ')' AS function_signature,
+    p.proname,
     pg_get_userbyid(p.proowner) AS owner_name, p.prosecdef,
     has_function_privilege(runtime.oid, p.oid, 'EXECUTE') AS runtime_execute,
     EXISTS (
@@ -125,7 +132,9 @@ WITH params AS (
       OR (expected_runtime_execute AND NOT prosecdef) AS mismatch
   FROM function_report
 ), public_definer_report AS (
-  SELECT p.oid::regprocedure::text AS function_signature, pg_get_userbyid(p.proowner) AS owner_name,
+  SELECT quote_ident(n.nspname) || '.' || quote_ident(p.proname)
+      || '(' || replace(oidvectortypes(p.proargtypes), ', ', ',') || ')' AS function_signature,
+    pg_get_userbyid(p.proowner) AS owner_name,
     has_function_privilege(runtime.oid, p.oid, 'EXECUTE') AS runtime_execute
   FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
   LEFT JOIN runtime ON true
@@ -159,21 +168,53 @@ WITH params AS (
         m.member <> database_fact.owner_oid OR m.inherit_option OR m.set_option
       )) AS mismatch
   FROM membership_rows m CROSS JOIN database_fact LEFT JOIN runtime ON true
-), default_acl_leaks AS (
-  SELECT pg_get_userbyid(d.defaclrole) AS owner_role,
-    COALESCE(n.nspname, '<all schemas>') AS schema_name, d.defaclobjtype AS object_type,
-    CASE WHEN acl.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(acl.grantee) END AS grantee,
-    acl.privilege_type
+), default_owner_roles(owner_oid, object_type) AS (
+  SELECT p.proowner, 'f'::text
+  FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+  WHERE n.nspname IN ('public', 'skillsheet_private')
+  UNION
+  SELECT c.relowner, CASE WHEN c.relkind = 'S' THEN 'S' ELSE 'r' END::text
+  FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+  WHERE n.nspname IN ('public', 'skillsheet_private') AND c.relkind IN ('r', 'p', 'v', 'm', 'f', 'S')
+  UNION
+  SELECT d.defaclrole, d.defaclobjtype::text
   FROM pg_default_acl d
   LEFT JOIN pg_namespace n ON n.oid = d.defaclnamespace
-  CROSS JOIN LATERAL aclexplode(d.defaclacl) acl
-  LEFT JOIN runtime ON true
   WHERE d.defaclobjtype IN ('r', 'S', 'f')
     AND (d.defaclnamespace = 0 OR n.nspname IN ('public', 'skillsheet_private'))
-    AND acl.grantee IN (0, runtime.oid)
+), default_target_schemas(schema_oid, schema_name) AS (
+  SELECT oid, nspname FROM pg_namespace WHERE nspname IN ('public', 'skillsheet_private')
+), effective_default_acl AS (
+  -- pg_default_acl に行が無い時は組込み既定へ戻る。関数はそこに PUBLIC EXECUTE を含む。
+  -- schema 別の行は global/built-in の権限を消せず、追加だけなので ACL を合成する。
+  SELECT owner.owner_oid, pg_get_userbyid(owner.owner_oid) AS owner_role,
+    schema.schema_name, owner.object_type,
+    COALESCE(global_acl.defaclacl, acldefault(owner.object_type::"char", owner.owner_oid))
+      || COALESCE(schema_acl.defaclacl, '{}'::aclitem[]) AS effective_acl
+  FROM default_owner_roles owner
+  CROSS JOIN default_target_schemas schema
+  LEFT JOIN pg_default_acl global_acl
+    ON global_acl.defaclrole = owner.owner_oid
+    AND global_acl.defaclnamespace = 0
+    AND global_acl.defaclobjtype::text = owner.object_type
+  LEFT JOIN pg_default_acl schema_acl
+    ON schema_acl.defaclrole = owner.owner_oid
+    AND schema_acl.defaclnamespace = schema.schema_oid
+    AND schema_acl.defaclobjtype::text = owner.object_type
+  -- CREATE 権の無い role はその schema に object を作れない。ありえない作成経路まで
+  -- 漏れとすると、直すべき本当の default ACL がノイズへ埋もれる。
+  WHERE has_schema_privilege(owner.owner_oid, schema.schema_oid, 'CREATE')
+), default_acl_leaks AS (
+  SELECT DISTINCT owner_role, schema_name, object_type,
+    CASE WHEN acl.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(acl.grantee) END AS grantee,
+    acl.privilege_type
+  FROM effective_default_acl
+  CROSS JOIN LATERAL aclexplode(effective_acl) acl
+  LEFT JOIN runtime ON true
+  WHERE acl.grantee IN (0, runtime.oid)
     AND (
-      (d.defaclobjtype = 'f' AND acl.privilege_type = 'EXECUTE')
-      OR (d.defaclobjtype IN ('r', 'S') AND acl.privilege_type IN ('SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER', 'MAINTAIN', 'USAGE'))
+      (object_type = 'f' AND acl.privilege_type = 'EXECUTE')
+      OR (object_type IN ('r', 'S') AND acl.privilege_type IN ('SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER', 'MAINTAIN', 'USAGE'))
     )
 ), missing_runtime_dml_tables AS (
   SELECT table_name
