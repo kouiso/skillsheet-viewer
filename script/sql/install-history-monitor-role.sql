@@ -165,21 +165,31 @@ BEGIN
 END
 $$;
 
--- monitor への・からの membership をすべて除去（SET ROLE による境界迂回を防ぐ）。
--- 管理は管理接続から行うので、runtime と違って管理者側の membership も残さない。
+-- monitor への・からの membership を除去（SET ROLE による境界迂回を防ぐ）。
+-- 管理は管理接続から行うので、runtime と違って管理者側の任意の membership は残さない。
 -- 既存のものだけ剥がす: 無関係な role への REVOKE は権限不足で失敗しうる。
+-- PostgreSQL 16 以降では、非 superuser の CREATEROLE role が作った role へ
+-- member=作成者・ADMIN・SET なし・INHERIT なしの行が bootstrap superuser から自動で付く。
+-- 作成者自身では剥がせず、SET も INHERIT も効かない行なので、この1行だけは許可する。
 DO $$
 DECLARE
   m record;
+  monitor_oid oid := current_setting('vars.monitor_role')::regrole;
+  installer_oid oid := current_user::regrole;
 BEGIN
   FOR m IN
-    SELECT r.rolname AS role, me.rolname AS member
+    SELECT am.roleid, am.member AS member_oid, r.rolname AS role, me.rolname AS member,
+      am.admin_option, am.set_option, am.inherit_option
     FROM pg_auth_members am
     JOIN pg_roles r ON r.oid = am.roleid
     JOIN pg_roles me ON me.oid = am.member
     WHERE r.rolname = current_setting('vars.monitor_role')
        OR me.rolname = current_setting('vars.monitor_role')
   LOOP
+    IF m.roleid = monitor_oid AND m.member_oid = installer_oid
+      AND m.admin_option AND NOT m.set_option AND NOT m.inherit_option THEN
+      CONTINUE;
+    END IF;
     EXECUTE format('REVOKE %I FROM %I', m.role, m.member);
   END LOOP;
 END
@@ -210,16 +220,25 @@ $$;
 -- role に残ったほかの GUC は管理者の設定として保持し、ここでは触れない。
 DO $$
 BEGIN
+  -- database 固有の設定は role 全体の設定より優先される。off が残っていると
+  -- この DB への新規接続が writable になるので、対象 DB 固有の値だけを除去する。
+  EXECUTE format(
+    'ALTER ROLE %I IN DATABASE %I RESET default_transaction_read_only',
+    current_setting('vars.monitor_role'), current_database());
   EXECUTE format('ALTER ROLE %I SET default_transaction_read_only = on', current_setting('vars.monitor_role'));
 END
 $$;
 
 -- PUBLIC 等の継承権限は直接 REVOKE だけでは消えない。共有権限を勝手に変更せず停止する。
 DO $$
-DECLARE monitor_oid oid := current_setting('vars.monitor_role')::regrole;
+DECLARE
+  monitor_oid oid := current_setting('vars.monitor_role')::regrole;
+  installer_oid oid := current_user::regrole;
 BEGIN
-  IF EXISTS (SELECT FROM pg_auth_members
-    WHERE member = monitor_oid OR roleid = monitor_oid)
+  IF EXISTS (SELECT FROM pg_auth_members am
+    WHERE (am.member = monitor_oid OR am.roleid = monitor_oid)
+      AND NOT (am.roleid = monitor_oid AND am.member = installer_oid
+        AND am.admin_option AND NOT am.set_option AND NOT am.inherit_option))
     -- 履歴2表には SELECT 以外を持たない。
     OR has_table_privilege(monitor_oid, 'public.document_versions', 'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
     OR has_table_privilege(monitor_oid, 'public.deleted_documents', 'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')

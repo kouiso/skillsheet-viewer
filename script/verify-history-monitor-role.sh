@@ -29,13 +29,28 @@ run_dir="$(mktemp -d /tmp/skillsheet-monitor-role.XXXXXX)"
 port=55452
 fake_api_port=18766
 cleanup() {
-  if [[ -n "${fake_api_pid:-}" ]] && kill -0 "$fake_api_pid" 2>/dev/null; then kill "$fake_api_pid" 2>/dev/null || true; fi
-  if [[ -f "$run_dir/data/postmaster.pid" ]]; then pg_ctl -D "$run_dir/data" -m fast -w stop >>"$run_dir/server-stop.log" 2>&1 || true; fi
-  rm -rf -- "$run_dir/data"
+  cleanup_status=0
+  if [[ -n "${fake_api_pid:-}" ]] && kill -0 "$fake_api_pid" 2>/dev/null; then
+    if ! kill "$fake_api_pid" 2>/dev/null; then cleanup_status=1; fi
+    # TERM 自体は非零で返るのが正常なので、終了コードではなく wait 後の実存で確かめる。
+    if wait "$fake_api_pid" 2>/dev/null; then :; fi
+    if kill -0 "$fake_api_pid" 2>/dev/null; then cleanup_status=1; fi
+  fi
+  if [[ -f "$run_dir/data/postmaster.pid" ]]; then
+    if ! pg_ctl -D "$run_dir/data" -m fast -w stop >>"$run_dir/server-stop.log" 2>&1; then
+      cleanup_status=1
+    fi
+  fi
+  # PostgreSQL が止まらなかった時は data を残し、後から process と照合できるようにする。
+  if (( cleanup_status == 0 )); then
+    if ! rm -rf -- "$run_dir/data"; then cleanup_status=1; fi
+  fi
 }
 finish() {
   local result=$?
+  cleanup_status=0
   cleanup
+  if (( cleanup_status != 0 && result == 0 )); then result=1; fi
   if (( result != 0 )); then printf '検証失敗。私用ログ: %s\n' "$run_dir" >&2; fi
   exit "$result"
 }
@@ -69,8 +84,8 @@ EOF
 }
 install_role() {
   write_wrapper
-  psql -X -q -v ON_ERROR_STOP=1 -h "$run_dir" -p "$port" -U monitor_verify_admin -d "${1:-postgres}" \
-    -v monitor_role='monitor_verify_ro' \
+  psql -X -q -v ON_ERROR_STOP=1 -h "$run_dir" -p "$port" -U "${3:-monitor_verify_admin}" -d "${1:-postgres}" \
+    -v monitor_role="${2:-monitor_verify_ro}" \
     -f "$run_dir/monitor-wrapper.psql"
 }
 
@@ -111,6 +126,40 @@ if (r.memberships !== 0) bad.push("membership が残る");
 if (bad.length) { console.error(bad.join(" / ")); process.exit(1); }
 ' "$run_dir/role-catalog.json"
 printf 'role 属性（login のみ・INHERIT なし）・READ ONLY 固定・membership なし: PASS\n'
+
+# ---- PostgreSQL 16 以降の非 superuser CREATEROLE 管理接続でも初回導入が通る ----
+# 作った role へ bootstrap superuser から自動付与される member=作成者・ADMIN・SET なし・
+# INHERIT なしの1行は剥がせない。危険な SET/INHERIT を持たないこの行だけを許すことを確かめる。
+"${admin[@]}" >"$run_dir/prepare-createrole-admin.log" 2>&1 <<'SQL'
+CREATE ROLE monitor_verify_mgr LOGIN CREATEROLE;
+GRANT USAGE ON SCHEMA public TO monitor_verify_mgr WITH GRANT OPTION;
+GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA public TO monitor_verify_mgr WITH GRANT OPTION;
+GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public TO monitor_verify_mgr WITH GRANT OPTION;
+GRANT ALL PRIVILEGES ON ALL FUNCTIONS IN SCHEMA public TO monitor_verify_mgr WITH GRANT OPTION;
+SQL
+install_role postgres monitor_verify_mgr_ro monitor_verify_mgr >"$run_dir/install-createrole-first.log" 2>&1
+install_role postgres monitor_verify_mgr_ro monitor_verify_mgr >"$run_dir/install-createrole-second.log" 2>&1
+"${admin_out[@]}" >"$run_dir/createrole-membership.json" <<'SQL'
+SELECT jsonb_build_object(
+  'memberships', count(*),
+  'automaticMemberships', count(*) FILTER (
+    WHERE am.member = 'monitor_verify_mgr'::regrole
+      AND am.admin_option AND NOT am.set_option AND NOT am.inherit_option),
+  'dangerousMemberships', count(*) FILTER (
+    WHERE am.member <> 'monitor_verify_mgr'::regrole
+      OR NOT am.admin_option OR am.set_option OR am.inherit_option)
+)::text
+FROM pg_auth_members am
+WHERE am.roleid = 'monitor_verify_mgr_ro'::regrole OR am.member = 'monitor_verify_mgr_ro'::regrole;
+SQL
+node -e '
+const r = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
+if (r.memberships !== 1 || r.automaticMemberships !== 1 || r.dangerousMemberships !== 0) {
+  console.error(JSON.stringify(r));
+  process.exit(1);
+}
+' "$run_dir/createrole-membership.json"
+printf '非 superuser CREATEROLE 管理接続の初回・再実行（自動 ADMIN 行のみ許可）: PASS\n'
 
 monitor=(psql -X -q -At -v ON_ERROR_STOP=1 -h "$run_dir" -p "$port" -U monitor_verify_ro -d postgres)
 # 接続すると既定で READ ONLY。
@@ -219,6 +268,7 @@ GRANT SELECT ON public.skill_sheets TO monitor_verify_ro;
 GRANT monitor_verify_guest TO monitor_verify_ro;
 ALTER ROLE monitor_verify_ro INHERIT;
 ALTER ROLE monitor_verify_ro SET default_transaction_read_only = off;
+ALTER ROLE monitor_verify_ro IN DATABASE postgres SET default_transaction_read_only = off;
 SQL
 install_role >"$run_dir/install-converge.log" 2>&1
 # 汚す前と同じ検査をもう一度通す。
@@ -247,6 +297,7 @@ if "${monitor[@]}" -c 'SELECT count(*) FROM public.skill_sheets' >"$run_dir/conv
   printf '収束後も skill_sheets が読める\n' >&2; exit 1
 fi
 [[ "$("${monitor[@]}" -c 'SELECT count(*) FROM public.document_versions')" == 1 ]] || { printf '収束後に履歴表が読めない\n' >&2; exit 1; }
+[[ "$("${monitor[@]}" -c 'SHOW transaction_read_only')" == on ]] || { printf 'database 固有の read_only=off が残った\n' >&2; exit 1; }
 printf '収束（余分な権限・membership・INHERIT・read_only=off を剥がして宣言状態へ）: PASS\n'
 
 # ---- skillsheet_private 側の権限は境界 owner の持ち物で install では剥がせない。
