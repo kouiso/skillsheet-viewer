@@ -136,6 +136,15 @@ describe('公開内容チェック（呼び出し側）', () => {
     expect(report).not.toContain('example.com');
   });
 
+  test('注意だけで通す形は結果の文に規則名と行番号だけで出る', () => {
+    const r = caller.runPublicCheck('作業場は /Users/example/work にある');
+    expect(r.ok).toBe(true);
+    expect(r.notices).toContainEqual({ rule: '注意: パス', line: 1, count: 1 });
+    const report = caller.formatReport('public', r, config, 'public-body');
+    expect(report).toContain('- 注意: パス: 1件、1行目');
+    expect(report).not.toContain('/Users/example/work');
+  });
+
   test('本文が空なら公開内容は OK（本体の終了コード 2）', () => {
     expect(caller.runPublicCheck('').ok).toBe(true);
     expect(caller.runPublicCheck('  \n').ok).toBe(true);
@@ -160,6 +169,24 @@ describe('追加の禁止語（secret から一時ファイルで渡す）', () 
     const report = caller.formatReport('public', r, config, 'public-body');
     expect(report.startsWith(`${config.marker}:public-body\n`)).toBe(true);
     expect(report).not.toContain('サンプル商事');
+  });
+});
+
+describe('イベントと公式コメントの判定', () => {
+  test('edited で本文の変更が無ければ飛ばし、作成・再オープンと本文編集は検査する', () => {
+    expect(caller.hasBodyChange('opened', undefined)).toBe(true);
+    expect(caller.hasBodyChange('reopened', undefined)).toBe(true);
+    expect(caller.hasBodyChange('edited', { body: { from: 'old' } })).toBe(true);
+    expect(caller.hasBodyChange('edited', { title: { from: 'old' } })).toBe(false);
+    expect(caller.hasBodyChange('edited', undefined)).toBe(false);
+  });
+
+  test('目印を真似した利用者のコメントは更新対象にしない', () => {
+    const marker = `${config.marker}:public-body`;
+    const userCopy = { id: 1, user: { login: 'someone' }, body: `${marker}\n利用者が写した文` };
+    const own = { id: 2, user: { login: 'github-actions[bot]' }, body: `${marker}\n公式の文` };
+    expect(caller.findMarkedComment([userCopy], marker)).toBeUndefined();
+    expect(caller.findMarkedComment([userCopy, own], marker)).toBe(own);
   });
 });
 
