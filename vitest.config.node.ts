@@ -18,7 +18,7 @@ export default mergeConfig(
       environment: 'node',
       // `*.node.test.ts` は node 環境専用テストの明示サフィックス（jsdom 側では除外）。
       // MCP ルート・サービス層など window/document の無い実行経路をここで検証する。
-      include: ['src/db/**/*.test.ts', 'script/**/*.test.ts', '**/*.node.test.ts'],
+      include: ['src/db/**/*.test.ts', 'script/**/*.test.ts', '.github/scripts/**/*.test.mjs', '**/*.node.test.ts'],
     },
   }),
 );
