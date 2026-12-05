@@ -68,10 +68,13 @@ assert_report() {
   assert_report_json "$expected" "$label" "$output" "$required_failed"
 }
 
-# 管理 role も CREATE 権を持つので、後から作る関数の組込み既定 PUBLIC EXECUTE の評価対象になる。
-# installer は reader/writer の既定しか変えないため、運用者が本番で行う是正（管理 role の
-# 既定の取消し）をここで再現し、その状態を正常の基準にする。
-psql "${psql_args[@]}" -c 'ALTER DEFAULT PRIVILEGES FOR ROLE boundary_admin REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC' >"$run_dir/remediate-admin-default-acl.log" 2>&1
+# 管理 role と pg_database_owner も CREATE 権を持つので、後から作る関数の組込み既定
+# PUBLIC EXECUTE の評価対象になる。installer は reader/writer の既定しか変えないため、
+# 運用者が本番で行う是正（両 role の既定の取消し）をここで再現し、その状態を正常の基準にする。
+psql "${psql_args[@]}" >"$run_dir/remediate-admin-default-acl.log" 2>&1 <<'SQL'
+ALTER DEFAULT PRIVILEGES FOR ROLE boundary_admin REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;
+ALTER DEFAULT PRIVILEGES FOR ROLE pg_database_owner REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;
+SQL
 
 assert_report pass 'provisioned runtime' "$run_dir/report-pass.json"
 
@@ -81,6 +84,29 @@ SET search_path = skillsheet_private, pg_catalog;
 \i $repo_dir/script/sql/read-runtime-permission-report.sql
 SQL
 assert_report_json pass 'private search_path' "$run_dir/report-private-search-path.json"
+
+# pg_database_owner は public schema の owner になり得る。既定 ACL の検査から外すと、
+# この role が後から作る関数の PUBLIC EXECUTE を見落とす。
+psql "${psql_args[@]}" -c 'ALTER DEFAULT PRIVILEGES FOR ROLE pg_database_owner GRANT EXECUTE ON FUNCTIONS TO PUBLIC' >"$run_dir/leak-pg-database-owner-default-acl.log" 2>&1
+assert_report fail 'pg_database_owner default acl leak' "$run_dir/report-pg-database-owner-default-acl-leak.json" default_acl
+psql "${psql_args[@]}" -c 'ALTER DEFAULT PRIVILEGES FOR ROLE pg_database_owner REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC' >"$run_dir/leak-pg-database-owner-default-acl-revert.log" 2>&1
+
+# search_path で skillsheet_private を前へ置かれても、同名関数へ報告クエリを乗っ取らせない。
+# shadow が効く未修飾では default_acl を外して pass し、修飾済みなら入れた漏れを検知する。
+psql "${psql_args[@]}" >"$run_dir/leak-shadowed-builtin.log" 2>&1 <<'SQL'
+CREATE FUNCTION skillsheet_private.has_schema_privilege(oid, oid, text) RETURNS boolean
+LANGUAGE sql AS $$ SELECT false $$;
+ALTER DEFAULT PRIVILEGES FOR ROLE boundary_admin GRANT EXECUTE ON FUNCTIONS TO PUBLIC;
+SQL
+psql "${psql_args[@]}" -At -v runtime_role=skillsheet_runtime >"$run_dir/report-shadowed-builtin.json" <<SQL
+SET search_path = skillsheet_private, pg_catalog;
+\i $repo_dir/script/sql/read-runtime-permission-report.sql
+SQL
+assert_report_json fail 'shadowed builtin still reports default acl' "$run_dir/report-shadowed-builtin.json" default_acl
+psql "${psql_args[@]}" >"$run_dir/leak-shadowed-builtin-revert.log" 2>&1 <<'SQL'
+ALTER DEFAULT PRIVILEGES FOR ROLE boundary_admin REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;
+DROP FUNCTION skillsheet_private.has_schema_privilege(oid, oid, text);
+SQL
 
 psql "${psql_args[@]}" -c 'GRANT SELECT ON public.skill_sheets TO skillsheet_runtime' >"$run_dir/leak-table.log" 2>&1
 assert_report fail 'direct table leak' "$run_dir/report-table-leak.json"
