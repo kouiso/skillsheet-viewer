@@ -121,7 +121,9 @@ ALTER FUNCTION skillsheet_private.read_snapshot(uuid, text) OWNER TO skillsheet_
 ALTER FUNCTION skillsheet_private.list_sheets(text) OWNER TO skillsheet_document_reader;
 REVOKE ALL ON FUNCTION skillsheet_private.read_snapshot(uuid, text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION skillsheet_private.list_sheets(text) FROM PUBLIC;
-ALTER DEFAULT PRIVILEGES FOR ROLE skillsheet_document_reader IN SCHEMA skillsheet_private
+-- schema 限定の REVOKE は組込み既定の PUBLIC EXECUTE を消せない。reader は境界関数の
+-- owner 専用なので、今後作る関数では全局で PUBLIC EXECUTE を外す。
+ALTER DEFAULT PRIVILEGES FOR ROLE skillsheet_document_reader
   REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;
 -- membership は install 中の AUTHORIZATION/OWNER TO 用で、残すと pg_dumpall の復元移植性を壊すため剥がす。
 REVOKE skillsheet_document_reader FROM CURRENT_USER;
