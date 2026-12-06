@@ -57,6 +57,8 @@ PY
     bash ./script/verify-history-monitor-role.sh
     # なぜ: runtime role の権限設定（再実行・拒否・rollback・別 cluster 復旧）を実際の PostgreSQL で確かめる試験を CI でも落とす（#595）。
     bash ./script/verify-document-db.sh
+    # なぜ: 本番照会に使う実効権限reportが権限漏れを見逃さないことを、合成clusterで落とす（#596）。
+    bash ./script/verify-runtime-permission-report.sh
     # なぜ: 読取・書込境界と版履歴の SQL 試験（既定シート不正時に作成・削除を拒否する回帰 #596 を含む）を CI でも落とす。
     bash ./script/verify-document-history.sh
     ;;
