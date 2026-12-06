@@ -195,13 +195,13 @@ CREATE ROLE monitor_verify_delegate LOGIN;
 CREATE ROLE monitor_verify_member LOGIN;
 GRANT monitor_verify_delegated_ro TO monitor_verify_delegate WITH ADMIN TRUE, SET FALSE, INHERIT FALSE;
 SQL
-psql -X -q -v ON_ERROR_STOP=1 -h "$run_dir" -p "$port" -U monitor_verify_delegate -d postgres   -c 'GRANT monitor_verify_delegated_ro TO monitor_verify_member WITH ADMIN TRUE, SET FALSE, INHERIT FALSE'   >"$run_dir/grant-delegated-membership.log" 2>&1
+psql -X -q -v ON_ERROR_STOP=1 -h "$run_dir" -p "$port" -U monitor_verify_delegate -d postgres \
+  -c 'GRANT monitor_verify_delegated_ro TO monitor_verify_member WITH ADMIN TRUE, SET FALSE, INHERIT FALSE' \
+  >"$run_dir/grant-delegated-membership.log" 2>&1
 install_role postgres monitor_verify_delegated_ro >"$run_dir/install-delegated-second.log" 2>&1
 delegated_left="$("${admin_out[@]}" -c "SELECT count(*) FROM pg_auth_members am WHERE am.roleid = 'monitor_verify_delegated_ro'::regrole OR am.member = 'monitor_verify_delegated_ro'::regrole")"
-[[ "$delegated_left" == 0 ]] || { printf '委任された membership が残った: %s
-' "$delegated_left" >&2; exit 1; }
-printf '委任された grantor の membership は GRANTED BY 付きで剥がす: PASS
-'
+[[ "$delegated_left" == 0 ]] || { printf '委任された membership が残った: %s\n' "$delegated_left" >&2; exit 1; }
+printf '委任された grantor の membership は GRANTED BY 付きで剥がす: PASS\n'
 
 # ---- role 名に大文字があっても、作成時の表記のまま初回・再実行できる ----
 install_role postgres MonitorVerifyMixed >"$run_dir/install-mixedcase-first.log" 2>&1
