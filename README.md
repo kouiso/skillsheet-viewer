@@ -150,6 +150,7 @@ psql "$ADMIN_DATABASE_URL" -X -v ON_ERROR_STOP=1 \
 | [doc/dogfooding-test-spec.md](./doc/dogfooding-test-spec.md) | 全画面 dogfooding のテスト仕様書（元データ ↔ 正本 ↔ 画面の突合手順） |
 | [doc/dogfooding-result-20260804.md](./doc/dogfooding-result-20260804.md) | 上記の実施結果と逸脱一覧 |
 | [doc/dogfooding-evidence/](./doc/dogfooding-evidence/) | 実施結果が参照している証跡のテキスト分（JSON / サーバーログ） |
+| [doc/production-runtime-permission.md](./doc/production-runtime-permission.md) | 本番 DB の runtime 実効権限の読み取り記録と再照会手順 |
 
 ## ライセンス
 
