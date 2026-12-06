@@ -947,7 +947,7 @@ Gate requirements:
 - 取り直し: この2者のスレッドは Phase 1 の取得結果を使い回さず、2d の手順 3 の前に `gh api graphql` の query（mutation は使わない）で `reviewThreads` を取り直す。Phase 3e の投稿判断の直前にも同じ query で `reviewThreads` を取り直し、Devin Review は公開 API の jobs を取り直す。
 - 数え方: head を問わず `isResolved=false` の全スレッドを数える。`isOutdated` の数は別に書く。
 - 未完了の時: Devin Review が実行中か未実施なら、手元にある分で 2d を回し、レビュー本文に「未完了」と書く。
-- 後着の指摘: Phase 3 に入った後に届いた指摘は、3a からトリアージし直す。
+- 後着の指摘: Phase 3 に入った後に届いた指摘は、3a からトリアージし直す。その指摘も同じ手順で 2d の相互確認にかけ、異議を確かめてから 3e の投稿判断へ進む。
 - 重複判定: 2d で取り直したスレッドは 3b.5 の照合の対象に入れる。
 - 2d を回せない時: Fallback の `Both unavailable` でも、`reviewThreads` の取り直しと Phase 3e 用の未解決数の取得はする。
 - W との関係: Devin Review と CodeRabbit の指摘は Phase 3e の W に数えない（W は 2d の異議だけ）。
@@ -1470,7 +1470,7 @@ Detection: a report/summary mentions a PR by number without its title on first m
 
 1. 結論1行（Approve するか、コメントを投稿するか）。次の行に `投稿者: <login> / PR 作者: <login>`。続けて `owner/repo#N` + PR タイトル + 照合した head SHA。複数 PR の時は PBI ごとに並べ、推奨するマージ順を1行で書く。
 2. 指摘ごとに、丸番号 + 題、`どうなる`、`どうする`、確信度（コードを読んで言える NN% / 実機込み NN%）、`投稿する文面`。専門語は初めて出た所に括弧で訳す。丸番号は改版でも詰め直さない。
-3. PR ごとのマージ可否: `はい` / `いいえ`（何が残るか）/ `はい（ただし<PR>のマージが先）`。赤い `reviewDecision`・失敗チェック・古い Approve だけを理由に `いいえ` と書かない（Phase 4c の3手で確かめる）。公開リポジトリでは、マージする head で Devin Review が完了し、Devin Review と CodeRabbit の指摘が全部直されているか返信して resolve されていることも確かめる。修正を足して head が変わる時は `はい` と書かず、`はい（ただし修正後の head で Devin Review の完了と指摘解決が先）` と書く。
+3. PR ごとのマージ可否: `はい` / `いいえ`（何が残るか）/ `はい（ただし<PR>のマージが先）`。赤い `reviewDecision`・失敗チェック・古い Approve だけを理由に `いいえ` と書かない（Phase 4c の3手で確かめる）。公開リポジトリでは、必要な承認・CI・未解決スレッドの条件を残したまま、マージする head で Devin Review が完了し、Devin Review と CodeRabbit の指摘が全部直されているか返信して resolve されていることも確かめる。修正を足して head が変わる時は `はい` と書かず、`はい（ただし修正後の head で必要な承認・CI・Devin Review の完了と指摘解決が先）` と書く。
 
 **投稿規則の確認（各コメント）.** 投稿する各コメントに4つの規則を当てる: (1) inline-only — a finding with no diff-line anchor is not posted,
 (2) a single-location fix of ≤10 lines carries a `suggestion` block and the `修正案つき` tag
