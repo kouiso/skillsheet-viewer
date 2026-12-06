@@ -139,7 +139,8 @@ BEGIN
     OR EXISTS (SELECT FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
       WHERE n.nspname IN ('public','skillsheet_private') AND c.relowner = monitor_oid)
     OR EXISTS (SELECT FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-      WHERE n.nspname IN ('public','skillsheet_private') AND p.proowner = monitor_oid) THEN
+      WHERE n.nspname IN ('public','skillsheet_private') AND p.proowner = monitor_oid)
+    OR EXISTS (SELECT FROM pg_largeobject_metadata WHERE lomowner = monitor_oid) THEN
     RAISE EXCEPTION 'UNSAFE_MONITOR_OWNERSHIP' USING ERRCODE = '42501';
   END IF;
   -- LOG の lock-wait 報告は例外処理より先に動的 PASSWORD 文を記録しうる。
@@ -191,6 +192,7 @@ DECLARE
   m record;
   monitor_oid oid;
   installer_oid oid;
+  bootstrap_superuser_oid constant oid := 10;
 BEGIN
   -- ::regrole は引用符の無い入力を小文字へ畳む。CREATE ROLE の %I と同じ表記で
   -- 残るよう、catalog の rolname と完全一致で解決する。
@@ -200,19 +202,22 @@ BEGIN
     RAISE EXCEPTION 'MONITOR_ROLE_RESOLUTION_FAILED' USING ERRCODE = '42704';
   END IF;
   FOR m IN
-    SELECT am.roleid, am.member AS member_oid, r.rolname AS role, me.rolname AS member,
-      am.admin_option, am.set_option, am.inherit_option
+    SELECT am.roleid, am.member AS member_oid, am.grantor, r.rolname AS role, me.rolname AS member,
+      g.rolname AS grantor_name, am.admin_option, am.set_option, am.inherit_option
     FROM pg_auth_members am
     JOIN pg_roles r ON r.oid = am.roleid
     JOIN pg_roles me ON me.oid = am.member
+    JOIN pg_roles g ON g.oid = am.grantor
     WHERE r.rolname = current_setting('vars.monitor_role')
        OR me.rolname = current_setting('vars.monitor_role')
   LOOP
-    IF m.roleid = monitor_oid AND m.member_oid = installer_oid
+    -- PostgreSQL の自動行だけは bootstrap superuser（固定OID）を grantor に持つ。
+    -- 同じ見た目へ寄せた手動行を自動行と混同しないよう grantor まで確かめる。
+    IF m.roleid = monitor_oid AND m.member_oid = installer_oid AND m.grantor = bootstrap_superuser_oid
       AND m.admin_option AND NOT m.set_option AND NOT m.inherit_option THEN
       CONTINUE;
     END IF;
-    EXECUTE format('REVOKE %I FROM %I', m.role, m.member);
+    EXECUTE format('REVOKE %I FROM %I GRANTED BY %I CASCADE', m.role, m.member, m.grantor_name);
   END LOOP;
 END
 $$;
@@ -233,6 +238,38 @@ BEGIN
   EXECUTE format(
     'GRANT SELECT ON public.document_versions, public.deleted_documents TO %I',
     current_setting('vars.monitor_role'));
+END
+$$;
+
+
+-- PostgreSQL の large object 関数は ACL が PUBLIC へ開いており、role 単位の DENY は無い。
+-- READ WRITE を明示された時に監視資格情報で永続データを書けないよう、この DB では
+-- large object 関数の PUBLIC EXECUTE を剥がす。アプリ本体・境界関数は large object を
+-- 使っていない。superuser の管理接続は引き続き使える。将来どうしても使う機能が出た時は、
+-- PUBLIC へ戻さず、監査したうえで専用 role へだけ GRANT する。
+DO $$
+DECLARE
+  f record;
+  installer_is_super boolean;
+BEGIN
+  SELECT rolsuper INTO installer_is_super FROM pg_roles WHERE rolname = current_user;
+  IF installer_is_super THEN
+    FOR f IN
+      SELECT p.proname, pg_get_function_identity_arguments(p.oid) AS args
+      FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+      WHERE n.nspname = 'pg_catalog' AND (p.proname ~ '^lo_' OR p.proname IN ('loread','lowrite'))
+    LOOP
+      EXECUTE format('REVOKE EXECUTE ON FUNCTION pg_catalog.%I(%s) FROM PUBLIC', f.proname, f.args);
+    END LOOP;
+  ELSIF EXISTS (
+    SELECT FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+    CROSS JOIN LATERAL aclexplode(COALESCE(p.proacl, acldefault('f', p.proowner))) acl
+    WHERE n.nspname = 'pg_catalog' AND (p.proname ~ '^lo_' OR p.proname IN ('loread','lowrite'))
+      AND acl.grantee = 0 AND acl.privilege_type = 'EXECUTE'
+  ) THEN
+    RAISE EXCEPTION 'MONITOR_LO_FUNCTIONS_PRIVILEGED' USING ERRCODE = '42501',
+      HINT = 'large object 関数の PUBLIC EXECUTE が残っている。先に superuser の管理接続で install を実行する。';
+  END IF;
 END
 $$;
 
@@ -296,6 +333,9 @@ BEGIN
         AND (d.defaclnamespace = 0 OR (n.nspname <> 'information_schema' AND n.nspname !~ '^pg_'))
         AND a.grantee IN (0, monitor_oid)
         AND a.privilege_type IN ('SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER','MAINTAIN','USAGE'))
+    OR EXISTS (SELECT FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+      WHERE n.nspname = 'pg_catalog' AND (p.proname ~ '^lo_' OR p.proname IN ('loread','lowrite'))
+        AND has_function_privilege(monitor_oid, p.oid, 'EXECUTE'))
     OR has_database_privilege(monitor_oid, current_database(), 'CREATE')
     OR has_schema_privilege(monitor_oid, 'public', 'CREATE')
     OR EXISTS (SELECT FROM pg_namespace n

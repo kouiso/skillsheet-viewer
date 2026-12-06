@@ -134,6 +134,24 @@ if (bad.length) { console.error(bad.join(" / ")); process.exit(1); }
 ' "$run_dir/role-catalog.json"
 printf 'role 属性（login のみ・INHERIT なし）・READ ONLY 固定・membership なし: PASS\n'
 
+# ---- monitor が large object を所有していると、関数を閉じても後で権限が戻った時に書き込める。
+# 所有物ごと止め、人が削除してから再実行できる ----
+install_role postgres monitor_verify_lo_ro >"$run_dir/install-lo-owner-first.log" 2>&1
+"${admin[@]}" >"$run_dir/prepare-lo-owner.log" 2>&1 <<'SQL'
+SELECT lo_create(424242);
+ALTER LARGE OBJECT 424242 OWNER TO monitor_verify_lo_ro;
+SQL
+if install_role postgres monitor_verify_lo_ro >"$run_dir/install-lo-owner.log" 2>&1; then
+  printf 'monitor role が large object を所有しても install が通った
+' >&2; exit 1
+fi
+grep -q 'UNSAFE_MONITOR_OWNERSHIP' "$run_dir/install-lo-owner.log" || { printf 'large object 所有の停止理由が違う
+' >&2; exit 1; }
+"${admin[@]}" -c 'SELECT lo_unlink(424242)' >"$run_dir/drop-lo-owner.log" 2>&1
+install_role postgres monitor_verify_lo_ro >"$run_dir/install-lo-owner-fixed.log" 2>&1
+printf 'large object の所有は UNSAFE_MONITOR_OWNERSHIP で停止・削除後は収束: PASS
+'
+
 # ---- PostgreSQL 16 以降の非 superuser CREATEROLE 管理接続でも初回導入が通る ----
 # 作った role へ bootstrap superuser から自動付与される member=作成者・ADMIN・SET なし・
 # INHERIT なしの1行は剥がせない。危険な SET/INHERIT を持たないこの行だけを許すことを確かめる。
@@ -151,9 +169,11 @@ SELECT jsonb_build_object(
   'memberships', count(*),
   'automaticMemberships', count(*) FILTER (
     WHERE am.member = 'monitor_verify_mgr'::regrole
+      AND am.grantor = 10
       AND am.admin_option AND NOT am.set_option AND NOT am.inherit_option),
   'dangerousMemberships', count(*) FILTER (
     WHERE am.member <> 'monitor_verify_mgr'::regrole
+      OR am.grantor <> 10
       OR NOT am.admin_option OR am.set_option OR am.inherit_option)
 )::text
 FROM pg_auth_members am
@@ -167,6 +187,21 @@ if (r.memberships !== 1 || r.automaticMemberships !== 1 || r.dangerousMembership
 }
 ' "$run_dir/createrole-membership.json"
 printf '非 superuser CREATEROLE 管理接続の初回・再実行（自動 ADMIN 行のみ許可）: PASS\n'
+
+# ---- 委任された管理 role が付与元になった membership も、GRANTED BY を指定して剥がす ----
+install_role postgres monitor_verify_delegated_ro >"$run_dir/install-delegated-first.log" 2>&1
+"${admin[@]}" >"$run_dir/prepare-delegated-membership.log" 2>&1 <<'SQL'
+CREATE ROLE monitor_verify_delegate LOGIN;
+CREATE ROLE monitor_verify_member LOGIN;
+GRANT monitor_verify_delegated_ro TO monitor_verify_delegate WITH ADMIN TRUE, SET FALSE, INHERIT FALSE;
+SQL
+psql -X -q -v ON_ERROR_STOP=1 -h "$run_dir" -p "$port" -U monitor_verify_delegate -d postgres   -c 'GRANT monitor_verify_delegated_ro TO monitor_verify_member WITH ADMIN TRUE, SET FALSE, INHERIT FALSE'   >"$run_dir/grant-delegated-membership.log" 2>&1
+install_role postgres monitor_verify_delegated_ro >"$run_dir/install-delegated-second.log" 2>&1
+delegated_left="$("${admin_out[@]}" -c "SELECT count(*) FROM pg_auth_members am WHERE am.roleid = 'monitor_verify_delegated_ro'::regrole OR am.member = 'monitor_verify_delegated_ro'::regrole")"
+[[ "$delegated_left" == 0 ]] || { printf '委任された membership が残った: %s
+' "$delegated_left" >&2; exit 1; }
+printf '委任された grantor の membership は GRANTED BY 付きで剥がす: PASS
+'
 
 # ---- role 名に大文字があっても、作成時の表記のまま初回・再実行できる ----
 install_role postgres MonitorVerifyMixed >"$run_dir/install-mixedcase-first.log" 2>&1
@@ -208,6 +243,7 @@ printf 'monitor 接続の既定 transaction_read_only=on: PASS\n'
 # 履歴2表は SELECT できる。書込みは権限と READ ONLY の両方で止まる。
 [[ "$("${monitor[@]}" -c 'SELECT count(*) FROM public.document_versions')" == 1 ]] || { printf 'document_versions が読めない\n' >&2; exit 1; }
 [[ "$("${monitor[@]}" -c 'SELECT count(*) FROM public.deleted_documents')" == 1 ]] || { printf 'deleted_documents が読めない\n' >&2; exit 1; }
+expect_sqlstate_42501 'monitor role の large object 作成' 'SELECT lo_create(0)' "$run_dir/monitor-lo-create.log"
 expect_sqlstate_42501 'monitor role の INSERT' "INSERT INTO public.document_versions (sheet_id, owner_id, revision, title, blocks, action, transaction_id) VALUES ('dddddddd-0000-4000-8000-000000000001', 'x', 99, 'x', '[]', 'save', 101)" "$run_dir/monitor-insert.log"
 printf '履歴2表の SELECT 可・INSERT 拒否（SQLSTATE 42501）: PASS\n'
 
@@ -326,6 +362,7 @@ CREATE ROLE monitor_verify_guest LOGIN NOSUPERUSER;
 GRANT SELECT, INSERT ON public.document_versions TO monitor_verify_ro;
 GRANT SELECT ON public.skill_sheets TO monitor_verify_ro;
 GRANT monitor_verify_guest TO monitor_verify_ro;
+GRANT EXECUTE ON FUNCTION pg_catalog.lo_create(oid) TO PUBLIC;
 ALTER ROLE monitor_verify_ro INHERIT;
 ALTER ROLE monitor_verify_ro SET default_transaction_read_only = off;
 ALTER ROLE monitor_verify_ro IN DATABASE postgres SET default_transaction_read_only = off;
@@ -350,6 +387,7 @@ if (r.readonlySettings !== 1) bad.push("READ ONLY の固定が戻っていない
 if (r.memberships !== 0) bad.push("membership が剥がれていない");
 if (bad.length) { console.error(bad.join(" / ")); process.exit(1); }
 ' "$run_dir/role-catalog-after.json"
+expect_sqlstate_42501 '収束後の large object 作成' 'SELECT lo_create(0)' "$run_dir/converge-lo-create.log"
 expect_sqlstate_42501 '収束後の INSERT' "INSERT INTO public.document_versions (sheet_id, owner_id, revision, title, blocks, action, transaction_id) VALUES ('dddddddd-0000-4000-8000-000000000001', 'x', 98, 'x', '[]', 'save', 102)" "$run_dir/converge-insert.log"
 expect_sqlstate_42501 '収束後の skill_sheets の読取' 'SELECT count(*) FROM public.skill_sheets' "$run_dir/converge-select.log"
 [[ "$("${monitor[@]}" -c 'SELECT count(*) FROM public.document_versions')" == 1 ]] || { printf '収束後に履歴表が読めない\n' >&2; exit 1; }

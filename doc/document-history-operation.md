@@ -140,11 +140,13 @@ pnpm exec tsx script/history-capacity-monitor.ts --sample sample-1.json --sample
      -f <wrapper のパス>
    ```
 
-   install は冪等で、再実行は属性・membership・権限を宣言した状態（login のみ・membership は下記の自動付与だけ・履歴2表の SELECT だけ・`default_transaction_read_only=on`）へ収束し、パスワードを巻き直す。非 superuser の CREATEROLE 管理接続では、PostgreSQL が作成者へ自動で付ける `ADMIN` だけ・`SET` なし・`INHERIT` なしの membership 1行は剥がせないので例外的に残る。巻き直したら `pg_service.conf` の secret も同じ窓で更新する。superuser など降格できない属性を持つ既存 role や、`skillsheet_private` 側に権限の残る role は、黙って直さず拒否する。
+   install は冪等で、再実行は属性・membership・権限を宣言した状態（login のみ・membership は下記の自動付与だけ・履歴2表の SELECT だけ・`default_transaction_read_only=on`）へ収束し、パスワードを巻き直す。非 superuser の CREATEROLE 管理接続では、PostgreSQL が作成者へ自動で付ける `ADMIN` だけ・`SET` なし・`INHERIT` なしの membership 1行は剥がせないので例外的に残る。委任された管理 role が付与元の membership は `GRANTED BY` を指定して剥がす。巻き直したら `pg_service.conf` の secret も同じ窓で更新する。superuser など降格できない属性を持つ既存 role や、`skillsheet_private` 側に権限の残る role は、黙って直さず拒否する。
+
+   monitor role は `READ WRITE` を明示できるため、large object 関数の `PUBLIC` 実行権をこの DB から剥がす。PostgreSQL の large object には role ごとの DENY が無く、この方法だけが監視資格情報からの永続書込みを止める。アプリ本体と境界関数は large object を使っていない。最初の実行は superuser の管理接続で行う。非 superuser の管理接続では、PUBLIC 実行権がすでに剥がれた後だけ install が通る。将来 large object が必要になっても PUBLIC へ戻さず、監査したうえで専用 role へだけ GRANT する。
 
    管理接続が superuser の時は、install が session 内で `log_parameter_max_length` と `log_parameter_max_length_on_error` を 0 に、`auto_explain.log_min_duration` を -1 にしてからパスワードを読む。実行中に reload されても、session 内の値は戻らない。superuser ではない時はこの予防が効かないので、install の実行中は PostgreSQL の設定ファイルを変えず、`pg_reload_conf()` や server の reload も行わない。設定の再読込が入ると、入力前の判定と実際のログ設定がずれてパスワードがサーバーログへ残る経路が残る。
 
-3. `pg_service.conf`（0600）に `[history-monitor]` の節を作り、作った role で確かめる。確かめること: `SELECT count(*) FROM public.document_versions` が読める、明示的な `READ WRITE` transaction でも `INSERT` が権限不足で失敗する、接続し直して `SHOW transaction_read_only` が `on`。
+3. `pg_service.conf`（0600）に `[history-monitor]` の節を作り、作った role で確かめる。確かめること: `SELECT count(*) FROM public.document_versions` が読める、明示的な `READ WRITE` transaction でも `INSERT` が権限不足で失敗する、`SELECT lo_create(0)` も権限不足で失敗する、接続し直して `SHOW transaction_read_only` が `on`。
 
    ```sh
    PGSERVICEFILE=<0600 の service file> PGSERVICE=history-monitor \
