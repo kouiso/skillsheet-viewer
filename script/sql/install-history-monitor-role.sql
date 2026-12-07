@@ -51,6 +51,9 @@ BEGIN
     PERFORM set_config('log_parameter_max_length', '0', true);
     PERFORM set_config('log_parameter_max_length_on_error', '0', true);
     PERFORM set_config('auto_explain.log_min_duration', '-1', true);
+    -- track を session 内で固定しないと、判定後に reload されて 'all' へ戻った時、
+    -- 同じ transaction の bind 付き PASSWORD 文が pg_stat_statements に残る経路が残る。
+    PERFORM set_config('pg_stat_statements.track', 'none', true);
   END IF;
 END
 $$;
@@ -243,10 +246,24 @@ $$;
 
 
 -- PostgreSQL の large object 関数は ACL が PUBLIC へ開いており、role 単位の DENY は無い。
--- READ WRITE を明示された時に監視資格情報で永続データを書けないよう、この DB では
--- large object 関数の PUBLIC EXECUTE を剥がす。アプリ本体・境界関数は large object を
--- 使っていない。superuser の管理接続は引き続き使える。将来どうしても使う機能が出た時は、
--- PUBLIC へ戻さず、監査したうえで専用 role へだけ GRANT する。
+-- READ WRITE を明示された時に監視資格情報で永続データを書けないよう、superuser の管理接続では
+-- この DB の large object 関数の PUBLIC EXECUTE を剥がす。アプリ本体・境界関数は large object を
+-- 使っていない。将来どうしても使う機能が出た時は、PUBLIC へ戻さず、監査したうえで専用 role へだけ GRANT する。
+--
+-- 本番（Neon）の管理接続は superuser ではなく、pg_catalog の組み込み関数は bootstrap
+-- superuser（固定OID 10）の所有物なので、非 superuser はオーナーでも GRANT OPTION 保持者でもなく
+-- 実 superuser でもないため、PUBLIC からの REVOKE が原理的にできない（PostgreSQL の権限モデル:
+-- REVOKE は owner・GRANT OPTION 保持者・superuser のいずれかにしか許されない）。この経路を
+-- MONITOR_LO_FUNCTIONS_PRIVILEGED で止めると、本番ではこの役目の install 自体が常に失敗し、
+-- 読取専用 role を一切作れなくなる（#690 の must 指摘）。
+-- そのため非 superuser の管理接続では、PUBLIC EXECUTE が残っていても install は止めず、
+-- NOTICE で既知の残存リスクを明示するだけにする。残るリスクは「monitor 資格情報が漏洩し、
+-- 明示的な READ WRITE transaction で使われた場合、large object 関数経由で永続データを書ける」
+-- という一点に限られる（履歴2表への直接 DML・他 schema の読取は、この DO 節の前後にある
+-- GRANT/REVOKE と末尾の検査で引き続き閉じている）。このリスクを無くす設計（Neon サポートへ
+-- 一度だけの REVOKE 依頼・監視を固定の照会だけ返す経路に作り直す・資格情報の運用強化を受け入れる、等）の
+-- 選択は本番・費用の判断が要るため、決定者を明記した上で doc/document-history-operation.md に残す
+-- （2026-12-06 時点で未決定。決定者: 磯貝さん）。
 DO $$
 DECLARE
   f record;
@@ -267,8 +284,12 @@ BEGIN
     WHERE n.nspname = 'pg_catalog' AND (p.proname ~ '^lo_' OR p.proname IN ('loread','lowrite'))
       AND acl.grantee = 0 AND acl.privilege_type = 'EXECUTE'
   ) THEN
-    RAISE EXCEPTION 'MONITOR_LO_FUNCTIONS_PRIVILEGED' USING ERRCODE = '42501',
-      HINT = 'large object 関数の PUBLIC EXECUTE が残っている。先に superuser の管理接続で install を実行する。';
+    RAISE NOTICE 'MONITOR_LO_FUNCTIONS_PUBLIC_EXECUTE_RESIDUAL'
+      USING HINT = '非 superuser の管理接続では large object 関数（pg_catalog.lo_* / loread / lowrite）の'
+        || ' PUBLIC EXECUTE を剥がせない（所有者が bootstrap superuser のため、REVOKE の権限が無い）。'
+        || ' monitor 資格情報が漏洩し明示的な READ WRITE transaction で使われると、large object 経由で'
+        || ' 永続データを書ける残存リスクがある。閉じる設計の選定は本番・費用の判断が要るため'
+        || ' doc/document-history-operation.md の記載と決定者（磯貝さん）の判断を待つ。';
   END IF;
 END
 $$;
@@ -296,9 +317,11 @@ DO $$
 DECLARE
   monitor_oid oid;
   installer_oid oid;
+  installer_is_super boolean;
 BEGIN
   SELECT oid INTO monitor_oid FROM pg_roles WHERE rolname = current_setting('vars.monitor_role');
   SELECT oid INTO installer_oid FROM pg_roles WHERE rolname = current_user;
+  SELECT rolsuper INTO installer_is_super FROM pg_roles WHERE rolname = current_user;
   IF monitor_oid IS NULL OR installer_oid IS NULL THEN
     RAISE EXCEPTION 'MONITOR_ROLE_RESOLUTION_FAILED' USING ERRCODE = '42704';
   END IF;
@@ -333,9 +356,15 @@ BEGIN
         AND (d.defaclnamespace = 0 OR (n.nspname <> 'information_schema' AND n.nspname !~ '^pg_'))
         AND a.grantee IN (0, monitor_oid)
         AND a.privilege_type IN ('SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER','MAINTAIN','USAGE'))
+    -- large object 関数の EXECUTE は、monitor_oid 個別への明示 GRANT なら常に漏洩として止める。
+    -- PUBLIC 経由（grantee=0）は、superuser の管理接続（剥がせたはずなのに残っている＝バグ）の
+    -- 時だけ止める。非 superuser は剥がす権限自体が無いため、ここで止めても直せない
+    -- （解消は doc/document-history-operation.md の残存リスクの記載と決定者の判断に委ねる）。
     OR EXISTS (SELECT FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+      CROSS JOIN LATERAL aclexplode(COALESCE(p.proacl, acldefault('f', p.proowner))) acl
       WHERE n.nspname = 'pg_catalog' AND (p.proname ~ '^lo_' OR p.proname IN ('loread','lowrite'))
-        AND has_function_privilege(monitor_oid, p.oid, 'EXECUTE'))
+        AND acl.privilege_type = 'EXECUTE'
+        AND (acl.grantee = monitor_oid OR (installer_is_super AND acl.grantee = 0)))
     OR has_database_privilege(monitor_oid, current_database(), 'CREATE')
     OR has_schema_privilege(monitor_oid, 'public', 'CREATE')
     OR EXISTS (SELECT FROM pg_namespace n

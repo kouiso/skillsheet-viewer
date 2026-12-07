@@ -188,6 +188,64 @@ if (r.memberships !== 1 || r.automaticMemberships !== 1 || r.dangerousMembership
 ' "$run_dir/createrole-membership.json"
 printf '非 superuser CREATEROLE 管理接続の初回・再実行（自動 ADMIN 行のみ許可）: PASS\n'
 
+# ---- 本番（Neon）相当: superuser が一度も PUBLIC EXECUTE を剥がしていない新規 DB に、
+# 非 superuser の CREATEROLE 管理接続だけで初回導入する（#690 の must 指摘）。
+# これまでの非 superuser 試験は "postgres" db で行っており、同じ db に対して直前の初回 install
+# （110 行、superuser 接続）が PUBLIC EXECUTE を剥がし済みだったため、本番の初回導入
+# （PUBLIC EXECUTE が残ったまま非 superuser で入れる）を再現していなかった。
+"${admin[@]}" -c 'CREATE DATABASE neonlike_verify_db' >"$run_dir/neonlike-db.log" 2>&1
+neonlike_admin=(psql -X -q -v ON_ERROR_STOP=1 -h "$run_dir" -p "$port" -U monitor_verify_admin -d neonlike_verify_db)
+for migration in "$repo_dir"/drizzle/migration/*.sql; do "${neonlike_admin[@]}" -f "$migration" >>"$run_dir/neonlike-migration.log" 2>&1; done
+# role は cluster 全域なので、先に "postgres" db で作った skillsheet_document_reader/writer を
+# ここでも再利用する（各 script の allow_existing_role、doc/document-history.md の適用順序と同じ前提）。
+for stage in install-skillsheet-read-boundary install-skillsheet-write-boundary; do
+  "${neonlike_admin[@]}" -v allow_existing_role=on -f "$repo_dir/script/sql/$stage.sql" >"$run_dir/neonlike-$stage.log" 2>&1
+done
+"${neonlike_admin[@]}" -f "$repo_dir/script/sql/install-document-history.sql" >"$run_dir/neonlike-install-document-history.log" 2>&1
+"${neonlike_admin[@]}" >"$run_dir/neonlike-prepare-mgr.log" 2>&1 <<'SQL'
+CREATE ROLE monitor_verify_neonlike_mgr LOGIN CREATEROLE;
+GRANT USAGE ON SCHEMA public TO monitor_verify_neonlike_mgr WITH GRANT OPTION;
+GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA public TO monitor_verify_neonlike_mgr WITH GRANT OPTION;
+GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public TO monitor_verify_neonlike_mgr WITH GRANT OPTION;
+GRANT ALL PRIVILEGES ON ALL FUNCTIONS IN SCHEMA public TO monitor_verify_neonlike_mgr WITH GRANT OPTION;
+SQL
+# この db では superuser による lo_* の PUBLIC EXECUTE 剥がしを一度も実行していない
+# （Neon の管理接続が superuser でないのと同じ前提）ことを確認してから進む。
+neonlike_lo_public_before="$(psql -X -q -At -v ON_ERROR_STOP=1 -h "$run_dir" -p "$port" -U monitor_verify_admin -d neonlike_verify_db -c \
+  "SELECT has_function_privilege('public', 'pg_catalog.lo_create(oid)', 'EXECUTE')")"
+[[ "$neonlike_lo_public_before" == t ]] || { printf 'neonlike db で PUBLIC EXECUTE が前提どおり残っていない\n' >&2; exit 1; }
+if ! install_role neonlike_verify_db monitor_verify_neonlike_ro monitor_verify_neonlike_mgr \
+    >"$run_dir/install-neonlike-first.log" 2>&1; then
+  printf '本番相当（PUBLIC EXECUTE が残ったまま非 superuser で導入）の初回 install が失敗した: %s\n' \
+    "$(tail -5 "$run_dir/install-neonlike-first.log" | tr '\n' ' ')" >&2
+  exit 1
+fi
+grep -q 'MONITOR_LO_FUNCTIONS_PUBLIC_EXECUTE_RESIDUAL' "$run_dir/install-neonlike-first.log" \
+  || { printf '本番相当の install が残存リスクの NOTICE を出さない\n' >&2; exit 1; }
+printf '本番相当（PUBLIC EXECUTE が残ったまま非 superuser CREATEROLE で導入）の初回 install: PASS\n'
+
+neonlike_monitor=(psql -X -q -At -v ON_ERROR_STOP=1 -h "$run_dir" -p "$port" -U monitor_verify_neonlike_ro -d neonlike_verify_db)
+[[ "$("${neonlike_monitor[@]}" -c 'SHOW transaction_read_only')" == on ]] \
+  || { printf '本番相当 monitor の既定 transaction が READ ONLY でない\n' >&2; exit 1; }
+# 履歴2表への直接 DML・他表の読取は、この導入でも引き続き閉じている。
+if printf '%s\n' 'START TRANSACTION READ WRITE;' \
+  "INSERT INTO public.document_versions (sheet_id, owner_id, revision, title, blocks, action, transaction_id) VALUES ('dddddddd-0000-4000-8000-000000000003', 'x', 97, 'x', '[]', 'save', 103);" \
+  'ROLLBACK;' | psql -X -q -At -v ON_ERROR_STOP=1 -v VERBOSITY=verbose -h "$run_dir" -p "$port" -U monitor_verify_neonlike_ro -d neonlike_verify_db \
+    >"$run_dir/neonlike-insert.log" 2>&1; then
+  printf '本番相当 monitor の INSERT が拒否されなかった\n' >&2; exit 1
+fi
+grep -q '42501' "$run_dir/neonlike-insert.log" || { printf '本番相当 monitor の INSERT 拒否理由が SQLSTATE 42501 でない\n' >&2; exit 1; }
+# 既知の残存リスク: PUBLIC EXECUTE を剥がせないため、明示的な READ WRITE では lo_create が成功する。
+# ここで失敗を期待すると、閉じていない前提をテストが隠してしまう。
+if ! printf '%s\n' 'START TRANSACTION READ WRITE;' 'SELECT lo_unlink(lo_create(0));' 'ROLLBACK;' \
+    | psql -X -q -At -v ON_ERROR_STOP=1 -h "$run_dir" -p "$port" -U monitor_verify_neonlike_ro -d neonlike_verify_db \
+    >"$run_dir/neonlike-lo-create.log" 2>&1; then
+  printf '本番相当 monitor の lo_create が成功しなかった（残存リスクの前提が崩れている。doc/document-history-operation.md の記載を見直す）: %s\n' \
+    "$(cat "$run_dir/neonlike-lo-create.log")" >&2
+  exit 1
+fi
+printf '本番相当 monitor は履歴表以外への書込みは拒否しつつ、残存リスク（lo_create）は文書どおり閉じていない: PASS\n'
+
 # ---- 委任された管理 role が付与元になった membership も、GRANTED BY を指定して剥がす ----
 install_role postgres monitor_verify_delegated_ro >"$run_dir/install-delegated-first.log" 2>&1
 "${admin[@]}" >"$run_dir/prepare-delegated-membership.log" 2>&1 <<'SQL'

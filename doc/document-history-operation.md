@@ -142,11 +142,19 @@ pnpm exec tsx script/history-capacity-monitor.ts --sample sample-1.json --sample
 
    install は冪等で、再実行は属性・membership・権限を宣言した状態（login のみ・membership は下記の自動付与だけ・履歴2表の SELECT だけ・`default_transaction_read_only=on`）へ収束し、パスワードを巻き直す。非 superuser の CREATEROLE 管理接続では、PostgreSQL が作成者へ自動で付ける `ADMIN` だけ・`SET` なし・`INHERIT` なしの membership 1行は剥がせないので例外的に残る。委任された管理 role が付与元の membership は `GRANTED BY` を指定して剥がす。巻き直したら `pg_service.conf` の secret も同じ窓で更新する。superuser など降格できない属性を持つ既存 role や、`skillsheet_private` 側に権限の残る role は、黙って直さず拒否する。
 
-   monitor role は `READ WRITE` を明示できるため、large object 関数の `PUBLIC` 実行権をこの DB から剥がす。PostgreSQL の large object には role ごとの DENY が無く、この方法だけが監視資格情報からの永続書込みを止める。アプリ本体と境界関数は large object を使っていない。最初の実行は superuser の管理接続で行う。非 superuser の管理接続では、PUBLIC 実行権がすでに剥がれた後だけ install が通る。将来 large object が必要になっても PUBLIC へ戻さず、監査したうえで専用 role へだけ GRANT する。
+   monitor role は `READ WRITE` を明示できるため、install は large object 関数の `PUBLIC` 実行権をこの DB から剥がそうとする。PostgreSQL の large object には role ごとの DENY が無く、この方法だけが監視資格情報からの永続書込みを完全に止める。アプリ本体と境界関数は large object を使っていない。剥がせるのは superuser の管理接続だけで、ローカル検証（`initdb` の superuser）はこの経路を通る。
+
+   **本番（Neon）には superuser が無いため、この剥がしは実行できない。** pg_catalog の組み込み関数は bootstrap superuser の所有物で、REVOKE は所有者・GRANT OPTION 保持者・実 superuser にしか許されない PostgreSQL の権限モデル上、非 superuser の管理接続では原理的に不可能。install はこれを検出すると、超えられない前提として止めず、NOTICE で残存リスクを出すだけで役目（履歴2表の読取専用 role の作成）を続ける。本番導入の順序は次のとおりで、superuser を使う段取りは無い。
+
+   1. 非 superuser の `CREATEROLE` 管理接続で、この手順どおりに install する。
+   2. `PUBLIC` 実行権が残ったままなので、**monitor 資格情報が漏洩し、何者かが明示的な `READ WRITE` transaction でそれを使うと、large object 関数経由で永続データを書ける**残存リスクが残る。履歴2表への直接 DML・他 schema の読取・membership の悪用は、この install の他の収束・検査で引き続き閉じている。
+   3. このリスクを閉じる設計（Neon サポートへ一度だけの `REVOKE` 実行を依頼する／監視に SQL ログイン資格情報を渡さず固定の照会結果だけを返す経路に作り直す／資格情報のローテーションと監査だけで引き受ける、等）は、本番・費用の判断が要るため未決定（決定者: 磯貝さん。2026-12-06 時点、#690 の must 指摘を受けて記載）。決まるまでは、上記の残存リスクを承知の上で運用する。
+
+   将来 large object が必要になっても PUBLIC へ戻さず、監査したうえで専用 role へだけ GRANT する。
 
    管理接続が superuser の時は、install が session 内で `log_parameter_max_length` と `log_parameter_max_length_on_error` を 0 に、`auto_explain.log_min_duration` を -1 にしてからパスワードを読む。実行中に reload されても、session 内の値は戻らない。superuser ではない時はこの予防が効かないので、install の実行中は PostgreSQL の設定ファイルを変えず、`pg_reload_conf()` や server の reload も行わない。設定の再読込が入ると、入力前の判定と実際のログ設定がずれてパスワードがサーバーログへ残る経路が残る。
 
-3. `pg_service.conf`（0600）に `[history-monitor]` の節を作り、作った role で確かめる。確かめること: `SELECT count(*) FROM public.document_versions` が読める、明示的な `READ WRITE` transaction でも `INSERT` が権限不足で失敗する、`SELECT lo_create(0)` も権限不足で失敗する、接続し直して `SHOW transaction_read_only` が `on`。
+3. `pg_service.conf`（0600）に `[history-monitor]` の節を作り、作った role で確かめる。確かめること: `SELECT count(*) FROM public.document_versions` が読める、明示的な `READ WRITE` transaction でも `INSERT` が権限不足で失敗する、接続し直して `SHOW transaction_read_only` が `on`。`SELECT lo_create(0)` は、large object 関数の `PUBLIC` 実行権を剥がせた時（ローカルの superuser 検証）だけ権限不足で失敗する。本番（Neon、非 superuser）では上記の残存リスクのとおり成功し得るため、失敗しないこと自体は異常ではない（上記「残存リスクが残る」を参照）。
 
    ```sh
    PGSERVICEFILE=<0600 の service file> PGSERVICE=history-monitor \
