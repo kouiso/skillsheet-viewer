@@ -882,6 +882,10 @@ def sections(text):
 def normalize_title(title):
     """照合用に、空白と全角半角の括弧・記号をそろえる。"""
     t = (title or "").strip().translate(WIDTH).lower()
+    # 見出しの先頭の番号は順番を示す印なので、欄名の照合には入れない。
+    # 丸数字は空白がなくても番号と分かる。算用数字は小数点や年号と取り違えないよう、
+    # 区切りか空白が続く時だけ外す。
+    t = re.sub(r"^(?:[①-⑳]\s*|\d{1,2}(?:[.、.)）]\s*|\s+))", "", t)
     t = re.sub(r"\s+", " ", t)
     t = re.sub(r"\s*\(\s*", "(", t)
     t = re.sub(r"\s*\)\s*", ")", t)

@@ -729,6 +729,16 @@ describe('公開内容チェック（呼び出し側）', () => {
     expect(report).not.toContain('21行目');
   });
 
+  test('鍵の行と値の行に分かれた secret も規則名と行番号だけで止める', () => {
+    const text = join('api_key:', '\n', 'abcdef0123456789');
+    const r = caller.runPublicCheck(text);
+    expect(r.ok).toBe(false);
+    expect(r.hits).toContainEqual({ rule: '秘密の値(秘密の言葉のすぐ後ろの長い並び)', line: 1, count: 1 });
+    const report = caller.formatReport('public', r, config, 'public-body');
+    expect(report).toContain('秘密の値(秘密の言葉のすぐ後ろの長い並び)');
+    expect(report).not.toContain('abcdef0123456789');
+  });
+
   test('本文が空なら公開内容は OK（本体の終了コード 2）', () => {
     expect(caller.runPublicCheck('').ok).toBe(true);
     expect(caller.runPublicCheck('  \n').ok).toBe(true);
@@ -774,10 +784,77 @@ describe('イベントと公式コメントの判定', () => {
   });
 });
 
+describe('コメント検査と通知の書き込み判定', () => {
+  test('issue コメントと PR レビューコメントは本文・対象番号・コメントIDへ振り分ける', () => {
+    const issueComment = caller.eventTarget({
+      action: 'created',
+      comment: { id: 11, body: '本文', html_url: 'https://example.test/c11', user: { login: 'someone' } },
+      issue: { number: 615 },
+    });
+    expect(issueComment).toMatchObject({ kind: 'comment', commentKind: 'issue', number: 615, commentId: 11 });
+    const reviewComment = caller.eventTarget({
+      action: 'created',
+      comment: { id: 12, body: '本文', html_url: 'https://example.test/c12', user: { login: 'someone' } },
+      pull_request: { number: 621 },
+    });
+    expect(reviewComment).toMatchObject({
+      kind: 'comment',
+      commentKind: 'pull_request_review',
+      number: 621,
+      commentId: 12,
+    });
+  });
+
+  test('注意だけの結果は人のコメントでは新規通知を作り、bot では作らない', () => {
+    const result = { ok: true, hits: [], notices: [{ rule: '注意: パス', line: 1, count: 1 }] };
+    expect(caller.needsNewComment(result, { author: 'someone', config })).toBe(true);
+    expect(caller.needsNewComment(result, { author: 'github-actions[bot]', config })).toBe(false);
+    expect(caller.needsNewComment({ ok: true, hits: [], notices: [] }, { author: 'someone', config })).toBe(false);
+  });
+
+  test('planUpsert は公式コメントだけを更新し、同じ文と通知不要は書かない', () => {
+    const marker = `${config.marker}:public-body`;
+    const own = { id: 2, user: { login: 'github-actions[bot]' }, body: `${marker}\n古い文` };
+    expect(caller.planUpsert([own], marker, `${marker}\n新しい文`, true)).toEqual({
+      action: 'update',
+      commentId: 2,
+      body: `${marker}\n新しい文`,
+    });
+    expect(caller.planUpsert([], marker, `${marker}\n新しい文`, true).action).toBe('create');
+    expect(caller.planUpsert([], marker, `${marker}\n新しい文`, false).action).toBe('none');
+  });
+
+  test('通知の書き込み失敗は規則名と行番号だけを warning に残して false を返す', async () => {
+    const warnings = [];
+    const core = { warning: (message) => warnings.push(message) };
+    const written = await caller.executePlan({
+      execute: async () => {
+        throw Object.assign(new Error('forbidden'), { status: 403 });
+      },
+      plan: { action: 'create', body: 'x' },
+      core,
+      report: `${config.marker}:public-comment-1\n公開内容チェック: 要確認\n- メールアドレス: 1件、2行目`,
+    });
+    expect(written).toBe(false);
+    expect(warnings[0]).toContain('通知コメントを書けませんでした（403）');
+    expect(warnings[0]).toContain('メールアドレス');
+  });
+});
+
 describe('workflow', () => {
   test('件名だけの編集は本文の検査と別の concurrency group に分かれる', () => {
     expect(WORKFLOW).toContain("github.event.changes.body) && 'title' || 'body'");
     expect(WORKFLOW).toContain('cancel-in-progress: true');
+  });
+
+  test('コメントイベントを受け、導入直後だけ bootstrap を省き、通知失敗を fail-closed にする', () => {
+    expect(WORKFLOW).toContain('issue_comment:');
+    expect(WORKFLOW).toContain('pull_request_review_comment:');
+    expect(WORKFLOW).toContain('types: [created, edited]');
+    expect(WORKFLOW).toContain('Detect first-run bootstrap');
+    expect(WORKFLOW).toContain('text checks の workflow は既定ブランチにあるのに caller がありません');
+    expect(WORKFLOW).toContain('checks.executePlan');
+    expect(WORKFLOW).toContain('通知コメントを書けません');
   });
 });
 

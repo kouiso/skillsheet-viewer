@@ -3,8 +3,8 @@
   "status": "vendored",
   "repo": "kouiso/brain",
   "issue": 110,
-  "branch": "main",
-  "commit": "b9053d701f0e2e82a94685fffcd185cd23276fb4",
+  "branch": "devin/text-checks-誤検知修正",
+  "commit": "08c3e6b5e54ec3de8ce2453ddc9cc794fbb8e4d7",
   "files": [
     {
       "path": ".github/scripts/text-checks/examples/README.md",
@@ -64,12 +64,12 @@
     {
       "path": ".github/scripts/text-checks/format_check.py",
       "source": "script/checks/format_check.py",
-      "sha256": "136b3363619097a85d31a44fb7ce7fa9b234a6849cda5d6933314184be790267"
+      "sha256": "6f63f965bf8b3dd14fc5719e871509b5239819c8cba056d48a4ca2f204d5c2b2"
     },
     {
       "path": ".github/scripts/text-checks/public_text_check.py",
       "source": "script/checks/public_text_check.py",
-      "sha256": "b03ba3751933ec7e36b039bf4d56ca213126eaf851417e6b50a8c0c0a060f816"
+      "sha256": "292544fc846f659d0255c1c99f7e463165973f7c32f2ff11b4abdd8013594e9a"
     }
   ]
 }
