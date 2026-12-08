@@ -413,8 +413,8 @@ def anchor_has_visible_content(text, start):
     end = len(text)
     if close:
         end = start + close.start()
-    if blank:
-        end = min(end, start + blank.start())
+    elif blank:
+        end = start + blank.start()
     inner = text[start:end]
     without_comments = re.sub(r"<!--.*?-->", "", inner, flags=re.S)
     without_tags = re.sub(r"</?[A-Za-z][^>]*>", "", without_comments)
@@ -495,7 +495,7 @@ def strip_html_comments(text, pre_lines_out=None):
         )
 
     while i < end_of_text:
-        if at_line_start and not in_comment and code_ticks == 0 and i in code_line_starts:
+        if at_line_start and not in_comment and code_ticks == 0 and not html_block_active and i in code_line_starts:
             line_end = text.find("\n", i)
             end = end_of_text if line_end == -1 else line_end + 1
             emit_chunk(text[i:end])
