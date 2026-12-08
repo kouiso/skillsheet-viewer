@@ -709,14 +709,19 @@ describe('上流の表示内容判定の回帰', () => {
     const dir = mkdtempSync(path.join(tmpdir(), 'text-checks-headings-'));
     try {
       const configFile = path.join(dir, 'headings.json');
-      writeFileSync(configFile, JSON.stringify({
-        issue: {
-          optional: ['背景', '今どこまで', '次にやること', '誰の判断待ち', '完了条件'],
-          extra_sections: ['2 系の動作確認', '3 系の動作確認'],
-        },
-      }));
+      writeFileSync(
+        configFile,
+        JSON.stringify({
+          issue: {
+            optional: ['背景', '今どこまで', '次にやること', '誰の判断待ち', '完了条件'],
+            extra_sections: ['2 系の動作確認', '3 系の動作確認'],
+          },
+        }),
+      );
       const onlyTwo = '## 2 系の動作確認\n書いた\n';
-      expect(caller.runFormatCheck(onlyTwo, 'issue', { configFile }).problems).toContain('見出し「3 系の動作確認」がありません');
+      expect(caller.runFormatCheck(onlyTwo, 'issue', { configFile }).problems).toContain(
+        '見出し「3 系の動作確認」がありません',
+      );
       const both = `${onlyTwo}## 3 系の動作確認\n書いた\n`;
       expect(caller.runFormatCheck(both, 'issue', { configFile })).toEqual({ ok: true, problems: [] });
     } finally {
@@ -728,9 +733,12 @@ describe('上流の表示内容判定の回帰', () => {
     const dir = mkdtempSync(path.join(tmpdir(), 'text-checks-headings-'));
     try {
       const configFile = path.join(dir, 'headings.json');
-      writeFileSync(configFile, JSON.stringify({
-        pr: { aliases: { 変更内容: [{ text: '2 系の動作確認', match: 'exact' }] } },
-      }));
+      writeFileSync(
+        configFile,
+        JSON.stringify({
+          pr: { aliases: { 変更内容: [{ text: '2 系の動作確認', match: 'exact' }] } },
+        }),
+      );
       const body = '## 概要\n書いた\n\n## 1、2 系の動作確認\n直した\n\n## 関連Issue\nRefs #615\n';
       expect(caller.runFormatCheck(body, 'pr', { configFile }).problems).toContain('見出し「変更内容」がありません');
     } finally {
@@ -742,16 +750,45 @@ describe('上流の表示内容判定の回帰', () => {
     const dir = mkdtempSync(path.join(tmpdir(), 'text-checks-headings-'));
     try {
       const configFile = path.join(dir, 'headings.json');
-      writeFileSync(configFile, JSON.stringify({
-        issue: {
-          optional: ['背景', '今どこまで', '次にやること', '誰の判断待ち', '完了条件'],
-          extra_sections: ['2 系の動作確認'],
-        },
-      }));
+      writeFileSync(
+        configFile,
+        JSON.stringify({
+          issue: {
+            optional: ['背景', '今どこまで', '次にやること', '誰の判断待ち', '完了条件'],
+            extra_sections: ['2 系の動作確認'],
+          },
+        }),
+      );
       for (const body of ['## 12 系の動作確認\n書いた\n', '## 1、2 系の動作確認\n書いた\n']) {
-        expect(caller.runFormatCheck(body, 'issue', { configFile }).problems).toContain('見出し「2 系の動作確認」がありません');
+        expect(caller.runFormatCheck(body, 'issue', { configFile }).problems).toContain(
+          '見出し「2 系の動作確認」がありません',
+        );
       }
-      expect(caller.runFormatCheck('## 2 系の動作確認（実機）\n書いた\n', 'issue', { configFile })).toEqual({ ok: true, problems: [] });
+      expect(caller.runFormatCheck('## 2 系の動作確認（実機）\n書いた\n', 'issue', { configFile })).toEqual({
+        ok: true,
+        problems: [],
+      });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('数字入りの必須見出しは数字以外の飾りを許す', () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'text-checks-headings-'));
+    try {
+      const configFile = path.join(dir, 'headings.json');
+      writeFileSync(
+        configFile,
+        JSON.stringify({
+          issue: {
+            optional: ['背景', '今どこまで', '次にやること', '誰の判断待ち', '完了条件'],
+            extra_sections: ['2 系の動作確認'],
+          },
+        }),
+      );
+      for (const body of ['## 🔍 2 系の動作確認\n書いた\n', '## （2 系の動作確認）\n書いた\n']) {
+        expect(caller.runFormatCheck(body, 'issue', { configFile })).toEqual({ ok: true, problems: [] });
+      }
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
