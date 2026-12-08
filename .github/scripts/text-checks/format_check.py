@@ -408,9 +408,9 @@ def angle_link_destination(text, start):
 
 def anchor_has_visible_content(text, start):
     """開始タグの後ろに、読者へ見える文字か画像があるか返す。"""
-    # コメントを外してから閉じタグを探す。コメント内の </a> は実際の閉じタグではなく、
-    # 閉じていないコメントの中身は読者に見えない。
-    visible_part = re.sub(r"<!--.*?(?:-->|$)", "", text[start:], flags=re.S)
+    # 閉じたコメントを外してから閉じタグを探す。コメント内の </a> は実際の閉じタグではない。
+    # 閉じていない <!-- は inline HTML では表示される文字なので消さない。
+    visible_part = re.sub(r"<!--.*?-->", "", text[start:], flags=re.S)
     close = re.search(r"</a\s*>", visible_part, re.I)
     blank = re.search(r"\n[ \t]*\n", visible_part)
     end = len(visible_part)

@@ -574,6 +574,12 @@ describe('写しの回帰（brain 側で直した判定）', () => {
     expect(caller.runFormatCheck(body, 'pr').problems).toEqual(['「関連Issue」が未記入です']);
   });
 
+  test('閉じていないコメント印はinlineリンクの表示文字として残す', () => {
+    const body =
+      '## 概要\n書いた\n## 見て欲しいポイント\n直した\n## Issue リンク / Link to Issue\n<a href="https://github.com/kouiso/skillsheet-viewer/issues/615"><!--x</a>\n';
+    expect(caller.runFormatCheck(body, 'pr')).toEqual({ ok: true, problems: [] });
+  });
+
   test('空行の後にあるIssueリンク画像を参照として数える', () => {
     const body =
       '## 概要\n書いた\n## 見て欲しいポイント\n直した\n## Issue リンク / Link to Issue\n<a href="https://github.com/kouiso/skillsheet-viewer/issues/615">\n\n<img src="x.png">\n</a>\n';
