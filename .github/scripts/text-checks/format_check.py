@@ -160,26 +160,29 @@ class ConfigError(ValueError):
     """設定ファイルの中身や指定が正しくない。"""
 
 
-def sections(text):
-    """見出しごとに本文を分ける。返り値は {見出しの文字: 中身}。
+def section_maps(text):
+    """見出しごとの本文を、(集約した本文, 直接書いた本文) の2種類で返す。
 
-    小見出しの中身は、開いている親の欄の中身にも入れる。欄の中身を小見出し以下に
-    書く形で、親の欄が空扱いになるのを防ぐため。
+    小見出しの中身は、開いている親の欄の集約本文にも入れる。欄の中身を小見出し以下に
+    書く形で、親の欄が空扱いになるのを防ぐため。直接本文には一番内側の欄の行だけを入れ、
+    関連Issueの参照が後続の小見出しから混入しないようにする。
     フェンス（``` または ~~~）の中の # 始まりの行はコードなので見出しにしない。
     同じ名前の見出しが2回出たら中身をつなげる。
     """
-    def merge(title, body):
+    def merge(title, body, direct):
         out[title] = (out[title] + "\n" + body).strip("\n") if title in out else body
+        direct_out[title] = (direct_out[title] + "\n" + direct).strip("\n") if title in direct_out else direct
 
     def close(level):
         while open_sections and open_sections[-1][1] >= level:
-            title, _, buf = open_sections.pop()
-            merge(title, "\n".join(buf))
+            title, _, buf, direct_buf = open_sections.pop()
+            merge(title, "\n".join(buf), "\n".join(direct_buf))
 
     # HTMLコメントの中の見出しは表示されないので、欄の判定へ入れない。
     # コメントだけで囲んだ本文が通る抜け道を防ぐため、見出しを拾う前に外す。
     text = strip_html_comments(text)
     out = {}
+    direct_out = {}
     open_sections = []
     fence = None
     for line in text.splitlines():
@@ -194,16 +197,23 @@ def sections(text):
         if m:
             level = len(m.group(1))
             close(level)
-            # 見出しの行自体は親の中身に残す。小見出しだけが並んだ欄を、
+            # 見出しの行自体は親の集約本文に残す。小見出しだけが並んだ欄を、
             # is_empty で「見出しだけ」と判定できるようにするため。
-            for _, _, parent_buf in open_sections:
+            for _, _, parent_buf, _ in open_sections:
                 parent_buf.append(line)
-            open_sections.append((m.group(2).strip(), level, []))
+            open_sections.append((m.group(2).strip(), level, [], []))
         else:
-            for _, _, buf in open_sections:
+            for _, _, buf, _ in open_sections:
                 buf.append(line)
+            if open_sections:
+                open_sections[-1][3].append(line)
     close(0)
-    return out
+    return out, direct_out
+
+
+def sections(text):
+    """見出しごとに本文を分ける。返り値は {見出しの文字: 中身}。"""
+    return section_maps(text)[0]
 
 
 def normalize_title(title):
@@ -412,13 +422,16 @@ def check(text, kind, config=None):
     if kind not in ("issue", "pr"):
         raise ConfigError("--kind は issue か pr です")
     cfg = load_config(config) if not isinstance(config, dict) else validate_config(config)
-    found = sections(text)
+    found, direct_found = section_maps(text)
     problems = []
     for label, names, optional in section_plan(kind, cfg):
-        bodies = [found[t] for t in found if heading_matches(t, names)]
+        matching_titles = [t for t in found if heading_matches(t, names)]
+        bodies = [found[t] for t in matching_titles]
         exact_names = {normalize_title(n.get("text", "") if isinstance(n, dict) else n) for n in names}
-        exact_bodies = [found[t] for t in found if normalize_title(t) in exact_names and heading_matches(t, names)]
+        exact_titles = [t for t in matching_titles if normalize_title(t) in exact_names]
+        exact_bodies = [found[t] for t in exact_titles]
         candidates = exact_bodies or bodies
+        candidate_titles = exact_titles or matching_titles
         body = next((candidate for candidate in candidates if not is_empty(candidate)), candidates[0] if candidates else None)
         if body is None:
             if optional:
@@ -428,7 +441,8 @@ def check(text, kind, config=None):
             problems.append(f"「{label}」が未記入です")
         elif kind == "pr" and label == "関連Issue":
             strict = bool(((cfg or {}).get("pr") or {}).get("require_issue_link_keyword"))
-            has_ref = has_linking_issue_ref(body) if strict else has_issue_ref(body)
+            ref_body = "\n".join(direct_found.get(t, "") for t in candidate_titles)
+            has_ref = has_linking_issue_ref(ref_body) if strict else has_issue_ref(ref_body)
             if not has_ref:
                 problems.append("「関連Issue」に #番号 か issue の URL がありません")
     return problems
