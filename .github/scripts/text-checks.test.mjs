@@ -3,7 +3,7 @@
 // ③呼び出し側（text-checks-caller.cjs）が規則名だけを返し、当たった文字や追加の語を出さないことを確かめる。
 // 秘密の形の例は、検査ツールに本物と間違われないよう文字をつないで作る（どれも作り物）。
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -703,6 +703,25 @@ describe('上流の表示内容判定の回帰', () => {
     const image =
       '## 概要\n書いた\n## 変更内容\n<img width="640" alt="修正後" src="https://github.com/user-attachments/assets/x" />\n## 関連Issue\nRefs #615\n';
     expect(caller.runFormatCheck(image, 'pr')).toEqual({ ok: true, problems: [] });
+  });
+
+  test('数字入りの必須見出しは数字が違う物で埋まらない', () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'text-checks-headings-'));
+    try {
+      const configFile = path.join(dir, 'headings.json');
+      writeFileSync(configFile, JSON.stringify({
+        issue: {
+          optional: ['背景', '今どこまで', '次にやること', '誰の判断待ち', '完了条件'],
+          extra_sections: ['2 系の動作確認', '3 系の動作確認'],
+        },
+      }));
+      const onlyTwo = '## 2 系の動作確認\n書いた\n';
+      expect(caller.runFormatCheck(onlyTwo, 'issue', { configFile }).problems).toContain('見出し「3 系の動作確認」がありません');
+      const both = `${onlyTwo}## 3 系の動作確認\n書いた\n`;
+      expect(caller.runFormatCheck(both, 'issue', { configFile })).toEqual({ ok: true, problems: [] });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   test('引用符なしの href を拾い、別属性の中の href= は拾わない', () => {
