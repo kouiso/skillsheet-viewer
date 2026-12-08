@@ -4,7 +4,7 @@
   "repo": "kouiso/brain",
   "issue": 110,
   "branch": "devin/text-checks-誤検知修正",
-  "commit": "08c3e6b5e54ec3de8ce2453ddc9cc794fbb8e4d7",
+  "commit": "d864e48bf9febfcbd0132f98e382ce343c1b5a9a",
   "files": [
     {
       "path": ".github/scripts/text-checks/examples/README.md",
@@ -64,7 +64,7 @@
     {
       "path": ".github/scripts/text-checks/format_check.py",
       "source": "script/checks/format_check.py",
-      "sha256": "6f63f965bf8b3dd14fc5719e871509b5239819c8cba056d48a4ca2f204d5c2b2"
+      "sha256": "7df3000064a9961a941bece89af5e693b1cc9c1ea4dfb7b063e857d05c632cd4"
     },
     {
       "path": ".github/scripts/text-checks/public_text_check.py",

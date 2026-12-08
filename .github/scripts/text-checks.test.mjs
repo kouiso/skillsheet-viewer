@@ -689,6 +689,31 @@ describe('写しの回帰（brain 側で直した判定）', () => {
   });
 });
 
+describe('上流の表示内容判定の回帰', () => {
+  test('details open と画像は見える本文として数える', () => {
+    const details =
+      '## 概要\n書いた\n## 変更内容\n<details open>読み込み失敗時の再試行を追加</details>\n## 関連Issue\nRefs #615\n';
+    expect(caller.runFormatCheck(details, 'pr')).toEqual({ ok: true, problems: [] });
+    const image =
+      '## 概要\n書いた\n## 変更内容\n<img width="640" alt="修正後" src="https://github.com/user-attachments/assets/x" />\n## 関連Issue\nRefs #615\n';
+    expect(caller.runFormatCheck(image, 'pr')).toEqual({ ok: true, problems: [] });
+  });
+
+  test('引用符なしの href を拾い、別属性の中の href= は拾わない', () => {
+    const unquoted =
+      '## 概要\n書いた\n## 変更内容\n直した\n## 関連Issue\n<a href=https://github.com/kouiso/skillsheet-viewer/issues/615>関連チケット</a>\n';
+    expect(caller.runFormatCheck(unquoted, 'pr')).toEqual({ ok: true, problems: [] });
+    const fake =
+      '## 概要\n書いた\n## 変更内容\n直した\n## 関連Issue\n<a title="href=https://github.com/kouiso/skillsheet-viewer/issues/615">関連チケット</a>\n';
+    expect(caller.runFormatCheck(fake, 'pr').problems).toContain('「関連Issue」に #番号 か issue の URL がありません');
+  });
+
+  test('箇条書きの兄弟項目は前の必須欄を埋めない', () => {
+    const body = '## 関連Issue\nRefs #615\n- ## 概要\n- ### 変更内容\n  読み込みを修正した。\n';
+    expect(caller.runFormatCheck(body, 'pr').problems).toContain('「概要」が未記入です');
+  });
+});
+
 describe('公開内容チェック（呼び出し側）', () => {
   const FAKE = {
     '秘密の値(よくある鍵の形)': join('これを使う: ', 'gh', 'p_', 'EXAMPLEONLY0000'),
