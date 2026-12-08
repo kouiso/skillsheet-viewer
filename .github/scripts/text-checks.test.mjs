@@ -539,6 +539,17 @@ describe('写しの回帰（brain 側で直した判定）', () => {
     expect(result.problems).toContain('「変更内容」が未記入です');
   });
 
+  test('箇条書き形の字下げコードを表示本文として数える', () => {
+    const body = '## 概要\n書いた\n## 見て欲しいポイント\n    - [ ]\n## Issue リンク / Link to Issue\nRefs #615\n';
+    expect(caller.runFormatCheck(body, 'pr')).toEqual({ ok: true, problems: [] });
+  });
+
+  test('Issueへリンクする画像を関連Issueの参照として数える', () => {
+    const body =
+      '## 概要\n書いた\n## 見て欲しいポイント\n直した\n## Issue リンク / Link to Issue\n<a href="https://github.com/kouiso/skillsheet-viewer/issues/615"><img src="x.png"></a>\n';
+    expect(caller.runFormatCheck(body, 'pr')).toEqual({ ok: true, problems: [] });
+  });
+
   test('同名欄をまたぐ字下げコードの境界を保つ', () => {
     const body =
       '## 概要\nN/A\n## 概要\n    N/A\n## 見て欲しいポイント\n直した\n## Issue リンク / Link to Issue\nRefs #615\n';

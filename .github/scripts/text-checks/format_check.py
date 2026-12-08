@@ -754,21 +754,21 @@ def section_maps(text):
     同じ名前の見出しが2回出たら集約本文はつなげる。直接本文は欄ごとに分け、
     別々の欄の語を1つの参照へ組み合わせない。
     """
-    def merge(title, body, direct_entries):
+    def merge(title, body_entries, direct_entries):
         direct = "\n".join(line for _, line in direct_entries)
-        out[title] = (out[title] + "\n\n" + body).strip("\n") if title in out else body
+        body_segments.setdefault(title, []).append(body_entries)
         direct_out.setdefault(title, []).append(direct)
         direct_lines_out.setdefault(title, []).append([line_no for line_no, _ in direct_entries])
 
     def close(level):
         while open_sections and open_sections[-1][1] >= level:
             title, _, buf, direct_buf, _ = open_sections.pop()
-            merge(title, "\n".join(buf), direct_buf)
+            merge(title, buf, direct_buf)
 
     def close_deeper(container):
         while open_sections and open_sections[-1][4] > container:
             title, _, buf, direct_buf, _ = open_sections.pop()
-            merge(title, "\n".join(buf), direct_buf)
+            merge(title, buf, direct_buf)
 
     def close_for_heading(level, container):
         close_deeper(container)
@@ -778,7 +778,7 @@ def section_maps(text):
             and open_sections[-1][4] == container
         ):
             title, _, buf, direct_buf, _ = open_sections.pop()
-            merge(title, "\n".join(buf), direct_buf)
+            merge(title, buf, direct_buf)
 
     # HTMLコメントの中の見出しは表示されないので、欄の判定へ入れない。
     # 行番号を保ったまま外すので、フェンスと字下げコードの判定は除去前の本文で行う。
@@ -792,6 +792,8 @@ def section_maps(text):
     out = {}
     direct_out = {}
     direct_lines_out = {}
+    aggregate_lines_out = {}
+    body_segments = {}
     open_sections = []
     for line_no, line in enumerate(stripped_lines):
         original_line = original_lines[line_no]
@@ -816,11 +818,24 @@ def section_maps(text):
             if line.strip():
                 close_deeper(line_section_containers.get(line_no, line_containers.get(line_no, 0)))
             for _, _, buf, _, _ in open_sections:
-                buf.append(line)
+                buf.append((line_no, line))
             if open_sections:
                 open_sections[-1][3].append((line_no, line))
     close(0)
-    return out, direct_out, direct_lines_out, code_lines
+    for title, segments in body_segments.items():
+        entries = []
+        for segment in segments:
+            if entries:
+                # 同名欄の境界では段落を途切れさせ、後の欄の字下げコードを前の段落の続きにしない。
+                entries.append((None, ""))
+            entries.extend(segment)
+        while entries and entries[0][1] == "":
+            entries.pop(0)
+        while entries and entries[-1][1] == "":
+            entries.pop()
+        out[title] = "\n".join(line for _, line in entries)
+        aggregate_lines_out[title] = [line_no for line_no, _ in entries]
+    return out, direct_out, direct_lines_out, code_lines, aggregate_lines_out
 
 
 def sections(text):
@@ -864,17 +879,22 @@ def heading_matches(title, names):
     return False
 
 
-def is_empty(body):
+def is_empty(body, original_code_lines=None, body_line_numbers=None):
     # 表示されない HTML コメントは、欄へ分ける前の本文全体ですでに外してある。
     # ここで抜き出した本文へもう一度 strip_html_comments を掛けると、リストの
     # 入れ子や字下げの文脈が失われ、字下げコードとして表示される例まで消える。
     # チェックボックスの印（[ ]・[x]）は中身の有無に関係ないので外す。
     rest = []
-    _, _, code_lines, _ = scan_list_fences(body)
-    for line_no, ln in enumerate(markdown_lines(body)):
+    _, _, local_code_lines, _ = scan_list_fences(body)
+    lines = markdown_lines(body)
+    for line_no, ln in enumerate(lines):
         stripped = ln.strip()
-        checkbox_artifact = re.fullmatch(r"(?:[-+*]|\d{1,9}[.)])\s+\[\s*[xX]?\]\s*", stripped)
-        if line_no in code_lines and stripped and not checkbox_artifact:
+        if body_line_numbers is None:
+            in_code = line_no in local_code_lines
+        else:
+            original_line_no = body_line_numbers[line_no] if line_no < len(body_line_numbers) else None
+            in_code = original_line_no in (original_code_lines or ()) if original_line_no is not None else False
+        if in_code and stripped:
             # 字下げコードの出力例は表示される本文なので、中身が N/A や [x] だけでも空欄にしない。
             return False
         line = re.sub(HREF_VALUE_MARK + r"[^" + HREF_VALUE_MARK + r"]*" + HREF_VALUE_MARK, "", ln)
@@ -1039,7 +1059,7 @@ def check(text, kind, config=None):
     if kind not in ("issue", "pr"):
         raise ConfigError("--kind は issue か pr です")
     cfg = load_config(config) if not isinstance(config, dict) else validate_config(config)
-    found, direct_found, direct_line_numbers, code_lines = section_maps(text)
+    found, direct_found, direct_line_numbers, code_lines, aggregate_line_numbers = section_maps(text)
     problems = []
     for label, names, optional in section_plan(kind, cfg):
         matching_titles = [t for t in found if heading_matches(t, names)]
@@ -1050,19 +1070,25 @@ def check(text, kind, config=None):
         other_pairs = [(t, found[t]) for t in matching_titles if t not in exact_title_set]
         # 完全一致の空欄だけでは部分一致の記入済み欄を隠さない。完全一致に中身が
         # ある時だけ、その欄を優先して部分一致の欄を見ない。
-        if any(not is_empty(body) for _, body in exact_pairs):
+        def pair_is_empty(pair):
+            title, pair_body = pair
+            return is_empty(pair_body, code_lines, aggregate_line_numbers.get(title))
+
+        if any(not pair_is_empty(pair) for pair in exact_pairs):
             candidate_pairs = exact_pairs
         else:
             candidate_pairs = exact_pairs + other_pairs
-        candidates = [body for _, body in candidate_pairs]
         candidate_titles = [title for title, _ in candidate_pairs]
-        body = next((candidate for candidate in candidates if not is_empty(candidate)), candidates[0] if candidates else None)
+        candidate = next(
+            (pair for pair in candidate_pairs if not pair_is_empty(pair)),
+            candidate_pairs[0] if candidate_pairs else None,
+        )
+        body = candidate[1] if candidate else None
+        body_is_empty = pair_is_empty(candidate) if candidate else False
         if body is None:
             if optional:
                 continue
             problems.append(f"見出し「{label}」がありません")
-        elif is_empty(body):
-            problems.append(f"「{label}」が未記入です")
         elif kind == "pr" and label == "関連Issue":
             strict = bool(((cfg or {}).get("pr") or {}).get("require_issue_link_keyword"))
             ref_bodies = []
@@ -1081,8 +1107,12 @@ def check(text, kind, config=None):
                 has_linking_issue_ref(ref_body) if strict else has_issue_ref(ref_body)
                 for ref_body in ref_bodies
             )
-            if not has_ref:
+            if body_is_empty and not has_ref:
+                problems.append(f"「{label}」が未記入です")
+            elif not body_is_empty and not has_ref:
                 problems.append("「関連Issue」に #番号 か issue の URL がありません")
+        elif body_is_empty:
+            problems.append(f"「{label}」が未記入です")
     return problems
 
 
