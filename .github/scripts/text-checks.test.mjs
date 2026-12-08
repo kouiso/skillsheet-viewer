@@ -276,6 +276,39 @@ describe('写しの回帰（brain 側で直した判定）', () => {
     expect(result.problems.join('\n')).toContain('関連Issue');
   });
 
+  test('字下げして折り返した関連Issue参照は本文に残る', () => {
+    const pr =
+      '## 概要\n書いた\n\n## 見て欲しいポイント\n直した\n## Issue リンク / Link to Issue\n段落の始まり\n    Refs #615\n';
+    expect(caller.runFormatCheck(pr, 'pr')).toEqual({ ok: true, problems: [] });
+  });
+
+  test('リスト内の小見出しの本文は親欄の内容に数える', () => {
+    const pr =
+      '## 概要\n書いた\n\n## 見て欲しいポイント\n- ## API\n  変えた\n## Issue リンク / Link to Issue\nRefs #615\n';
+    expect(caller.runFormatCheck(pr, 'pr')).toEqual({ ok: true, problems: [] });
+  });
+
+  test('リスト項目の外の引用にある参照は関連Issue欄に数えない', () => {
+    const pr = '## 概要\n書いた\n\n## 見て欲しいポイント\n直した\n- ## Issue リンク / Link to Issue\n> Refs #615\n';
+    const result = caller.runFormatCheck(pr, 'pr');
+    expect(result.ok).toBe(false);
+    expect(result.problems.join('\n')).toContain('関連Issue');
+  });
+
+  test('箇条書き行の字下げコードは欄の内容に数える', () => {
+    const pr =
+      '## 概要\n書いた\n\n## 見て欲しいポイント\n    - ## 動作確認\n    変えた\n## Issue リンク / Link to Issue\nRefs #615\n';
+    expect(caller.runFormatCheck(pr, 'pr')).toEqual({ ok: true, problems: [] });
+  });
+
+  test('インラインコメントの後の文字は見出しにしない', () => {
+    const pr =
+      '## 概要\n書いた\n\n## 見て欲しいポイント\n直した\n- <!-- note --> ## Issue リンク / Link to Issue\n  Refs #615\n';
+    const result = caller.runFormatCheck(pr, 'pr');
+    expect(result.ok).toBe(false);
+    expect(result.problems.join('\n')).toContain('関連Issue');
+  });
+
   test('ダッシュですぐ続くメールアドレスを見落とさない', () => {
     const r = caller.runPublicCheck('連絡先は user@example.com----');
     expect(r.ok).toBe(false);
