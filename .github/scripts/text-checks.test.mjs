@@ -309,6 +309,41 @@ describe('写しの回帰（brain 側で直した判定）', () => {
     expect(result.problems.join('\n')).toContain('関連Issue');
   });
 
+  test('インラインコメントの後のIssue参照は本文に残る', () => {
+    const pr =
+      '## 概要\n書いた\n\n## 見て欲しいポイント\n直した\n## Issue リンク / Link to Issue\nRefs <!-- 確認済み -->#615\n';
+    expect(caller.runFormatCheck(pr, 'pr')).toEqual({ ok: true, problems: [] });
+  });
+
+  test('連続するコメントだけでは欄を記入済みにしない', () => {
+    const pr =
+      '## 概要\n書いた\n\n## 見て欲しいポイント\n直した\n## Issue リンク / Link to Issue\n<!-- a --><!-- b -->\n';
+    const result = caller.runFormatCheck(pr, 'pr');
+    expect(result.ok).toBe(false);
+    expect(result.problems).toContain('「関連Issue」が未記入です');
+  });
+
+  test('空の引用は字下げコードへ段落を続けない', () => {
+    const pr = '## 概要\n書いた\n\n## 見て欲しいポイント\n直した\n## Issue リンク / Link to Issue\n>\n    Refs #615\n';
+    const result = caller.runFormatCheck(pr, 'pr');
+    expect(result.ok).toBe(false);
+    expect(result.problems.join('\n')).toContain('関連Issue');
+  });
+
+  test('番号付きリストの桁が増えても兄弟項目を入れ子にしない', () => {
+    const pr =
+      '## 概要\n書いた\n\n## 見て欲しいポイント\n9. ## API\n   変えた\n10. ## Issue リンク / Link to Issue\n    Refs #615\n';
+    expect(caller.runFormatCheck(pr, 'pr')).toEqual({ ok: true, problems: [] });
+  });
+
+  test('入れ子の小見出しだけでは必須欄を記入済みにしない', () => {
+    const pr =
+      '## 概要\n書いた\n\n## 見て欲しいポイント\n- \n    - ## API\n## Issue リンク / Link to Issue\nRefs #615\n';
+    const result = caller.runFormatCheck(pr, 'pr');
+    expect(result.ok).toBe(false);
+    expect(result.problems).toContain('「変更内容」が未記入です');
+  });
+
   test('ダッシュですぐ続くメールアドレスを見落とさない', () => {
     const r = caller.runPublicCheck('連絡先は user@example.com----');
     expect(r.ok).toBe(false);
