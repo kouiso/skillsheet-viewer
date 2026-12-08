@@ -775,6 +775,13 @@ describe('公開内容チェック（呼び出し側）', () => {
     expect(report).not.toContain('abcdef0123456789');
   });
 
+  test('コロンを含む複数行 secret は YAML の次項目と取り違えず止める', () => {
+    const secret = caller.runPublicCheck(join('api_key:', '\n', 'abcdef0123456789:abcdef'));
+    expect(secret.hits).toContainEqual({ rule: '秘密の値(秘密の言葉のすぐ後ろの長い並び)', line: 1, count: 1 });
+    const yamlKey = caller.runPublicCheck(join('api_key:', '\n', 'artifact_v2_digest: sample'));
+    expect(yamlKey.hits).toEqual([]);
+  });
+
   test('本文が空なら公開内容は OK（本体の終了コード 2）', () => {
     expect(caller.runPublicCheck('').ok).toBe(true);
     expect(caller.runPublicCheck('  \n').ok).toBe(true);
