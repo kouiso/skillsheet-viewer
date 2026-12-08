@@ -447,6 +447,57 @@ describe('写しの回帰（brain 側で直した判定）', () => {
     expect(caller.runFormatCheck(body, 'pr')).toEqual({ ok: true, problems: [] });
   });
 
+  test('トップレベルの見出しでリスト内HTMLブロックを終える', () => {
+    const body =
+      '## 概要\n書いた\n## 見て欲しいポイント\n直した\n- item\n  <div>\n  x\n## Issue リンク / Link to Issue\n` <details> `\nRefs #615\n';
+    expect(caller.runFormatCheck(body, 'pr')).toEqual({ ok: true, problems: [] });
+  });
+
+  test('閉じていないタグ風の文字列で後続の見出しを消さない', () => {
+    const body =
+      '## 概要\n書いた\n## 見て欲しいポイント\n直した\ncat <input\n## Issue リンク / Link to Issue\nRefs #615\n<!-- > -->\n';
+    expect(caller.runFormatCheck(body, 'pr')).toEqual({ ok: true, problems: [] });
+  });
+
+  test('brタグの前後でIssue参照の境界を保つ', () => {
+    const body =
+      '## 概要\n書いた\n## 見て欲しいポイント\n直した\n## Issue リンク / Link to Issue\nRefs #615<br>対応済み\n';
+    expect(caller.runFormatCheck(body, 'pr')).toEqual({ ok: true, problems: [] });
+  });
+
+  test('HTMLリンクのhrefをIssue参照として数える', () => {
+    const body =
+      '## 概要\n書いた\n## 見て欲しいポイント\n直した\n## Issue リンク / Link to Issue\n<a href="https://github.com/kouiso/skillsheet-viewer/issues/615">link</a>\n';
+    expect(caller.runFormatCheck(body, 'pr')).toEqual({ ok: true, problems: [] });
+  });
+
+  test('details内のHTMLリンクで関連Issueを記入済みにしない', () => {
+    const body =
+      '## 概要\n書いた\n## 見て欲しいポイント\n直した\n<details>\n## Issue リンク / Link to Issue\n<a href="https://github.com/kouiso/skillsheet-viewer/issues/615">link</a>\n</details>\n';
+    const result = caller.runFormatCheck(body, 'pr');
+    expect(result.ok).toBe(false);
+    expect(result.problems).toContain('見出し「関連Issue」がありません');
+  });
+
+  test('属性値に山括弧があるdetailsでも内側の記入例を隠す', () => {
+    const body =
+      '## 概要\n書いた\n## 見て欲しいポイント\n直した\n<details data-x="</>">\n## Issue リンク / Link to Issue\nRefs #615\n</details>\n';
+    const result = caller.runFormatCheck(body, 'pr');
+    expect(result.ok).toBe(false);
+    expect(result.problems).toContain('見出し「関連Issue」がありません');
+  });
+
+  test('チェックボックス風の字下げコードを表示本文として数える', () => {
+    const body = '## 概要\n書いた\n## 見て欲しいポイント\n    [x]\n## Issue リンク / Link to Issue\nRefs #615\n';
+    expect(caller.runFormatCheck(body, 'pr')).toEqual({ ok: true, problems: [] });
+  });
+
+  test('details内のpreのバッククォートで閉じタグを隠さない', () => {
+    const body =
+      '## 概要\n書いた\n## 見て欲しいポイント\n直した\n<details>\n\n<pre>\n`log\n</pre>\n</details>\n後 `code`\n## Issue リンク / Link to Issue\nRefs #615\n';
+    expect(caller.runFormatCheck(body, 'pr')).toEqual({ ok: true, problems: [] });
+  });
+
   test('字下げしたN/Aの出力例を表示本文として扱う', () => {
     const pr = '## 概要\n書いた\n## 見て欲しいポイント\n    N/A  N/A\n## Issue リンク / Link to Issue\nRefs #615\n';
     expect(caller.runFormatCheck(pr, 'pr')).toEqual({ ok: true, problems: [] });
