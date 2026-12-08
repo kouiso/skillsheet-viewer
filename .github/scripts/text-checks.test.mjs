@@ -848,6 +848,54 @@ describe('上流の表示内容判定の回帰', () => {
     }
   });
 
+  test('区切りの無い数字入り必須見出しは別の数字で埋まらない', () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'text-checks-headings-'));
+    try {
+      const configFile = path.join(dir, 'headings.json');
+      writeFileSync(
+        configFile,
+        JSON.stringify({
+          issue: {
+            optional: ['背景', '今どこまで', '次にやること', '誰の判断待ち', '完了条件'],
+            extra_sections: ['2系の動作確認'],
+          },
+        }),
+      );
+      expect(caller.runFormatCheck('## １２系の動作確認\n書いた\n', 'issue', { configFile }).problems).toContain(
+        '見出し「2系の動作確認」がありません',
+      );
+      expect(caller.runFormatCheck('## ２系の動作確認\n書いた\n', 'issue', { configFile })).toEqual({
+        ok: true,
+        problems: [],
+      });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('数字始まりの完全一致は桁区切りを順番の番号にしない', () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'text-checks-headings-'));
+    try {
+      const configFile = path.join(dir, 'headings.json');
+      writeFileSync(
+        configFile,
+        JSON.stringify({
+          pr: { aliases: { 変更内容: [{ text: '234 件の確認', match: 'exact' }] } },
+        }),
+      );
+      for (const body of [
+        '## 概要\n書いた\n\n## 1,234 件の確認\n直した\n\n## 関連Issue\nRefs #615\n',
+        '## 概要\n書いた\n\n## 1、234 件の確認\n直した\n\n## 関連Issue\nRefs #615\n',
+      ]) {
+        expect(caller.runFormatCheck(body, 'pr', { configFile }).problems).toContain('見出し「変更内容」がありません');
+      }
+      const body = '## 概要\n書いた\n\n## 234 件の確認\n直した\n\n## 関連Issue\nRefs #615\n';
+      expect(caller.runFormatCheck(body, 'pr', { configFile })).toEqual({ ok: true, problems: [] });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test('引用符なしの href を拾い、別属性の中の href= は拾わない', () => {
     const unquoted =
       '## 概要\n書いた\n## 変更内容\n直した\n## 関連Issue\n<a href=https://github.com/kouiso/skillsheet-viewer/issues/615>関連チケット</a>\n';
