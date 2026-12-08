@@ -550,6 +550,18 @@ describe('写しの回帰（brain 側で直した判定）', () => {
     expect(caller.runFormatCheck(body, 'pr')).toEqual({ ok: true, problems: [] });
   });
 
+  test('preの出力例を表示本文として数える', () => {
+    const body =
+      '## 概要\n書いた\n## 見て欲しいポイント\n<pre><code>\n    N/A\n</code></pre>\n## Issue リンク / Link to Issue\nRefs #615\n';
+    expect(caller.runFormatCheck(body, 'pr')).toEqual({ ok: true, problems: [] });
+  });
+
+  test('空のIssueリンクは関連Issueの参照にしない', () => {
+    const body =
+      '## 概要\n書いた\n## 見て欲しいポイント\n直した\n## Issue リンク / Link to Issue\n<a href="https://github.com/kouiso/skillsheet-viewer/issues/615"></a>\n';
+    expect(caller.runFormatCheck(body, 'pr').problems).toContain('「関連Issue」が未記入です');
+  });
+
   test('同名欄をまたぐ字下げコードの境界を保つ', () => {
     const body =
       '## 概要\nN/A\n## 概要\n    N/A\n## 見て欲しいポイント\n直した\n## Issue リンク / Link to Issue\nRefs #615\n';

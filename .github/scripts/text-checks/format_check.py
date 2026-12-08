@@ -19,6 +19,7 @@ CLI は --config パス。無ければ環境変数 TEXT_CHECKS_CONFIG。関数�
   printf '%s' "$BODY" | python3 script/checks/format_check.py --kind pr --json
 終了コード: 0=そろっている、1=足りない、2=使い方または設定の誤り。
 """
+import bisect
 import json
 import os
 import re
@@ -405,7 +406,23 @@ def angle_link_destination(text, start):
     return bool(re.fullmatch(r"\s*", between)) and ")" not in between
 
 
-def strip_html_comments(text):
+def anchor_has_visible_content(text, start):
+    """開始タグの後ろに、読者へ見える文字か画像があるか返す。"""
+    close = re.search(r"</a\s*>", text[start:], re.I)
+    blank = re.search(r"\n[ \t]*\n", text[start:])
+    end = len(text)
+    if close:
+        end = start + close.start()
+    if blank:
+        end = min(end, start + blank.start())
+    inner = text[start:end]
+    without_comments = re.sub(r"<!--.*?-->", "", inner, flags=re.S)
+    without_tags = re.sub(r"</?[A-Za-z][^>]*>", "", without_comments)
+    has_image = re.search(r"<img(?=[\s/>])", without_comments, re.I) is not None
+    return bool(without_tags.strip() or has_image)
+
+
+def strip_html_comments(text, pre_lines_out=None):
     """Markdown で表示されない HTML コメントだけを外す。
 
     インラインコードやフェンスの中の `<!--` はコメントではなく表示される文字なので、
@@ -453,6 +470,8 @@ def strip_html_comments(text):
     html_block_active = False
     pre_html_block = False
     pre_close_line = False
+    pre_segments = []
+    pre_start = None
     code_ticks = 0
     fence = None
     at_line_start = True
@@ -611,6 +630,8 @@ def strip_html_comments(text):
         if not html_block_active and html_block_line_start(text, i):
             html_block_active = True
             pre_html_block = re.match(r"<pre(?=[\s/>])", text[i:], re.I) is not None
+            if pre_html_block:
+                pre_start = i
             pre_close_line = False
             code_ticks = 0
         if pre_html_block and PRE_CLOSE_TAG.match(text, i):
@@ -641,7 +662,7 @@ def strip_html_comments(text):
             if not details_depth and re.match(r"<br(?=[\s/>])", tag_text, re.I):
                 out.append(" ")
             href = re.match(r"<a(?=[\s/>])", tag_text, re.I) and HREF_ATTR.search(tag_text)
-            if href and not details_depth:
+            if href and not details_depth and anchor_has_visible_content(text, tag_end):
                 out.append(" " + HREF_VALUE_MARK + href.group(2) + HREF_VALUE_MARK + " ")
             out.append("\n" * tag_text.count("\n"))
             i = tag_end
@@ -678,10 +699,21 @@ def strip_html_comments(text):
                 html_block_active = False
                 pre_html_block = False
                 pre_close_line = False
+                if pre_start is not None:
+                    pre_segments.append((pre_start, i))
+                    pre_start = None
             line_blank = True
         elif not ch.isspace():
             line_blank = False
         i += 1
+    if pre_html_block and pre_start is not None:
+        pre_segments.append((pre_start, end_of_text))
+    if pre_lines_out is not None:
+        line_starts = [0] + [pos + 1 for pos, ch in enumerate(text) if ch == "\n"]
+        for start, end in pre_segments:
+            first = bisect.bisect_right(line_starts, start) - 1
+            last = bisect.bisect_right(line_starts, max(start, end - 1)) - 1
+            pre_lines_out.update(range(first, last + 1))
     return "".join(out)
 
 
@@ -785,10 +817,12 @@ def section_maps(text):
     # コメントを空白へ置き換えた後に読み直すと、空行でリストや字下げコードが
     # 本来より早く終わって見えるため。
     text = markdown_newlines(text)
-    list_indented, line_containers, code_lines, line_section_containers = scan_list_fences(text)
+    list_indented, line_containers, markdown_code_lines, line_section_containers = scan_list_fences(text)
     original_lines = markdown_lines(text)
-    text = strip_html_comments(text)
+    pre_content_lines = set()
+    text = strip_html_comments(text, pre_content_lines)
     stripped_lines = markdown_lines(text)
+    code_lines = set(markdown_code_lines) | pre_content_lines
     out = {}
     direct_out = {}
     direct_lines_out = {}
