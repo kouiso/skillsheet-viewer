@@ -712,6 +712,11 @@ describe('上流の表示内容判定の回帰', () => {
     const body = '## 関連Issue\nRefs #615\n- ## 概要\n- ### 変更内容\n  読み込みを修正した。\n';
     expect(caller.runFormatCheck(body, 'pr').problems).toContain('「概要」が未記入です');
   });
+
+  test('リスト境界で終わる HTML ブロックの後の details コード例は実タグにしない', () => {
+    const body = '## 概要\n書いた\n## 変更内容\n- 例\n  <div>\n- ```\n  <details>\n  ```\n## 関連Issue\nRefs #615\n';
+    expect(caller.runFormatCheck(body, 'pr')).toEqual({ ok: true, problems: [] });
+  });
 });
 
 describe('公開内容チェック（呼び出し側）', () => {
