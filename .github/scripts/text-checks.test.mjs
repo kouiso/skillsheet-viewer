@@ -147,7 +147,13 @@ describe('写しの回帰（brain 側で直した判定）', () => {
 
   test('リスト内の字下げフェンスの中のコメント開始記号は本文を消さない', () => {
     const pr =
-      '## 概要\n書いた\n\n## 見て欲しいポイント\n- 例\n    ```md\ncode at col0\n\n    <!--\n    ```\n    直した\n## Issue リンク / Link to Issue\nRefs #615\n-->\n';
+      '## 概要\n書いた\n\n## 見て欲しいポイント\n- 例\n    ```md\n    code\n\n    <!--\n    ```\n    直した\n## Issue リンク / Link to Issue\nRefs #615\n-->\n';
+    expect(caller.runFormatCheck(pr, 'pr')).toEqual({ ok: true, problems: [] });
+  });
+
+  test('閉じないリスト内フェンスはリストの終わりで閉じる', () => {
+    const pr =
+      '## 概要\n書いた\n\n## 見て欲しいポイント\n- 例\n    ```md\n    閉じない例\n## Issue リンク / Link to Issue\nRefs #615\n';
     expect(caller.runFormatCheck(pr, 'pr')).toEqual({ ok: true, problems: [] });
   });
 
