@@ -138,6 +138,24 @@ describe('写しの回帰（brain 側で直した判定）', () => {
     expect(r.ok).toBe(false);
     expect(r.problems).toContain('「関連Issue」に #番号 か issue の URL がありません');
   });
+
+  test('空の完全一致の別名欄が、記入済みの概要欄を隠さない', () => {
+    const pr =
+      '## 背景\nなし\n\n## 概要（必須）\n書いた\n\n## 見て欲しいポイント\n直した\n\n## Issue リンク / Link to Issue\nRefs #615\n';
+    expect(caller.runFormatCheck(pr, 'pr')).toEqual({ ok: true, problems: [] });
+  });
+
+  test('リスト内の字下げフェンスの中のコメント開始記号は本文を消さない', () => {
+    const pr =
+      '## 概要\n書いた\n\n## 見て欲しいポイント\n- 例\n    ```md\ncode at col0\n\n    <!--\n    ```\n    直した\n## Issue リンク / Link to Issue\nRefs #615\n-->\n';
+    expect(caller.runFormatCheck(pr, 'pr')).toEqual({ ok: true, problems: [] });
+  });
+
+  test('ダッシュですぐ続くメールアドレスを見落とさない', () => {
+    const r = caller.runPublicCheck('連絡先は user@example.com----');
+    expect(r.ok).toBe(false);
+    expect(r.hits).toContainEqual({ rule: 'メールアドレス', line: 1, count: 1 });
+  });
 });
 
 describe('公開内容チェック（呼び出し側）', () => {
