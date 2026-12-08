@@ -40,13 +40,120 @@ PR_SECTIONS = [
 LINK = re.compile(r"(?i)\b(close[sd]?|fix(e[sd])?|resolve[sd]?|refs?)\s+([\w.\-]+/[\w.\-]+)?#\d+")
 ISSUE_URL = re.compile(r"https?://github\.com/[\w.\-]+/[\w.\-]+/issues/\d+", re.I)
 HASH_ISSUE = re.compile(r"(^|[^A-Za-z0-9_])#\d+\b")
-HEADING = re.compile(r"^\s{0,3}#{1,6}\s+(.*?)\s*#*\s*$")
+HEADING = re.compile(r"^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$")
 EMPTY_WORDS = {"", "-", "ー", "なし", "未記入", "tbd", "todo", "n/a"}
+
+
+def strip_html_comments(text):
+    """Markdown で表示されない HTML コメントだけを外す。
+
+    インラインコードやフェンスの中の `<!--` はコメントではなく表示される文字なので、
+    そこから後続の本文まで消さない。Markdown パーサを持ち込まず、コメント・
+    バッククートのコードスパン・フェンスだけを状態機械で読む。
+    """
+    out = []
+    i = 0
+    in_comment = False
+    code_ticks = 0
+    fence = None
+    at_line_start = True
+    line_blank = True
+    end_of_text = len(text)
+    while i < end_of_text:
+        if at_line_start and not in_comment and code_ticks == 0:
+            fence_match = re.match(r"[^\S\n]{0,3}(`{3,}|~{3,})", text[i:])
+            if fence_match:
+                marker = fence_match.group(1)
+                if fence is None:
+                    fence = (marker[0], len(marker))
+                elif marker[0] == fence[0] and len(marker) >= fence[1]:
+                    fence = None
+                newline = text.find("\n", i)
+                end = end_of_text if newline == -1 else newline + 1
+                out.append(text[i:end])
+                i = end
+                at_line_start = True
+                continue
+        if fence is not None:
+            newline = text.find("\n", i)
+            end = end_of_text if newline == -1 else newline + 1
+            out.append(text[i:end])
+            i = end
+            at_line_start = True
+            continue
+
+        ch = text[i]
+        if in_comment:
+            if text.startswith("-->", i):
+                in_comment = False
+                i += 3
+                at_line_start = False
+                continue
+            if ch == "\n":
+                out.append(ch)
+                at_line_start = True
+            else:
+                at_line_start = False
+            i += 1
+            continue
+
+        if code_ticks:
+            if ch == "`":
+                run = 1
+                while i + run < end_of_text and text[i + run] == "`":
+                    run += 1
+                out.append(text[i:i + run])
+                line_blank = False
+                if run == code_ticks:
+                    code_ticks = 0
+                i += run
+            else:
+                out.append(ch)
+                at_line_start = ch == "\n"
+                if ch == "\n":
+                    if line_blank:
+                        code_ticks = 0
+                    line_blank = True
+                elif ch not in (" ", "\t"):
+                    line_blank = False
+                i += 1
+            continue
+
+        backslashes = 0
+        j = i - 1
+        while j >= 0 and text[j] == "\\":
+            backslashes += 1
+            j -= 1
+        if text.startswith("<!--", i) and backslashes % 2 == 0 and text.find("-->", i + 4) != -1:
+            in_comment = True
+            i += 4
+            at_line_start = False
+            continue
+        if ch == "`":
+            run = 1
+            while i + run < end_of_text and text[i + run] == "`":
+                run += 1
+            closing = re.search(r"(?<!`)" + "`" * run + r"(?!`)", text[i + run:])
+            code_ticks = run if closing else 0
+            out.append(text[i:i + run])
+            line_blank = False
+            i += run
+            at_line_start = False
+            continue
+
+        out.append(ch)
+        at_line_start = ch == "\n"
+        if ch == "\n":
+            line_blank = True
+        elif not ch.isspace():
+            line_blank = False
+        i += 1
+    return "".join(out)
 WIDTH = str.maketrans({
     "（": "(", "）": ")", "［": "[", "］": "]", "｛": "{", "｝": "}",
     "？": "?", "！": "!", "：": ":", "；": ";", "　": " ",
 })
-KIND_KEYS = {"aliases", "extra_sections", "optional"}
+KIND_KEYS = {"aliases", "extra_sections", "optional", "require_issue_link_keyword"}
 
 
 class ConfigError(ValueError):
@@ -54,18 +161,48 @@ class ConfigError(ValueError):
 
 
 def sections(text):
-    """見出しごとに本文を分ける。返り値は {見出しの文字: 中身}。"""
-    out, current, buf = {}, None, []
+    """見出しごとに本文を分ける。返り値は {見出しの文字: 中身}。
+
+    小見出しの中身は、開いている親の欄の中身にも入れる。欄の中身を小見出し以下に
+    書く形で、親の欄が空扱いになるのを防ぐため。
+    フェンス（``` または ~~~）の中の # 始まりの行はコードなので見出しにしない。
+    同じ名前の見出しが2回出たら中身をつなげる。
+    """
+    def merge(title, body):
+        out[title] = (out[title] + "\n" + body).strip("\n") if title in out else body
+
+    def close(level):
+        while open_sections and open_sections[-1][1] >= level:
+            title, _, buf = open_sections.pop()
+            merge(title, "\n".join(buf))
+
+    # HTMLコメントの中の見出しは表示されないので、欄の判定へ入れない。
+    # コメントだけで囲んだ本文が通る抜け道を防ぐため、見出しを拾う前に外す。
+    text = strip_html_comments(text)
+    out = {}
+    open_sections = []
+    fence = None
     for line in text.splitlines():
-        m = HEADING.match(line)
+        fence_match = re.match(r"^\s{0,3}(`{3,}|~{3,})", line)
+        if fence_match:
+            marker = fence_match.group(1)
+            if fence is None:
+                fence = marker
+            elif marker[0] == fence[0] and len(marker) >= len(fence):
+                fence = None
+        m = HEADING.match(line) if fence is None else None
         if m:
-            if current is not None:
-                out.setdefault(current, "\n".join(buf))
-            current, buf = m.group(1).strip(), []
-        elif current is not None:
-            buf.append(line)
-    if current is not None:
-        out.setdefault(current, "\n".join(buf))
+            level = len(m.group(1))
+            close(level)
+            # 見出しの行自体は親の中身に残す。小見出しだけが並んだ欄を、
+            # is_empty で「見出しだけ」と判定できるようにするため。
+            for _, _, parent_buf in open_sections:
+                parent_buf.append(line)
+            open_sections.append((m.group(2).strip(), level, []))
+        else:
+            for _, _, buf in open_sections:
+                buf.append(line)
+    close(0)
     return out
 
 
@@ -79,26 +216,60 @@ def normalize_title(title):
 
 
 def heading_matches(title, names):
-    """見出しに、欄の名前または別名が含まれていれば True。"""
+    """見出しに、欄の名前または別名が合えば True。
+
+    文字列の別名は従来どおり部分一致。設定で {"text": "変更", "match": "exact"}
+    または "prefix" を渡した別名だけ、完全一致か前方一致で見る。
+    """
     t = normalize_title(title)
     if not t:
         return False
     for name in names:
-        n = normalize_title(name)
-        if n and n in t:
+        if isinstance(name, dict):
+            n = normalize_title(name.get("text", ""))
+            mode = name.get("match")
+        else:
+            n = normalize_title(name)
+            mode = "contains"
+        if not n:
+            continue
+        if mode == "exact" and t == n:
+            return True
+        if mode == "prefix" and t.startswith(n):
+            return True
+        if mode == "contains" and n in t:
             return True
     return False
 
 
 def is_empty(body):
-    body = re.sub(r"<!--.*?-->", "", body, flags=re.S)
-    rest = [ln.strip().lstrip("-*• ").strip() for ln in body.splitlines()]
+    body = strip_html_comments(body)
+    # チェックボックスの印（[ ]・[x]）は中身の有無に関係ないので外す。
+    # 外さないとフォーム初期値の「- [ ]」だけの欄が記入済みに見える。
+    # 小見出し行も外す。小見出しは sections で親の欄の中身に入るので、
+    # 見出しだけで本文が無い欄が記入済みに見えるのを防ぐため。
+    rest = [
+        re.sub(r"^\[\s*[xX]?\]\s*", "", ln.strip().lstrip("-*• ")).strip()
+        for ln in body.splitlines()
+        if not HEADING.match(ln)
+    ]
     return all(r.lower() in EMPTY_WORDS for r in rest)
 
 
 def has_issue_ref(body):
-    """#番号、issue の URL、または Closes / Refs #番号 があれば True。"""
-    return bool(LINK.search(body) or ISSUE_URL.search(body) or HASH_ISSUE.search(body))
+    """#番号、issue の URL、または Closes / Refs #番号 があれば True。
+
+    HTMLコメントの中の番号は画面に出ないので数えない。フォームの初期値に
+    例だけが残った本文を、関連付け済みと取り違えないため。
+    """
+    visible = strip_html_comments(body)
+    return bool(LINK.search(visible) or ISSUE_URL.search(visible) or HASH_ISSUE.search(visible))
+
+
+def has_linking_issue_ref(body):
+    """Closes / Refs などの結ぶ語付きの参照だけを数える。"""
+    visible = strip_html_comments(body)
+    return bool(LINK.search(visible))
 
 
 def _known_labels(kind):
@@ -119,6 +290,26 @@ def _string_list(value, where):
     if not isinstance(value, list) or not all(isinstance(x, str) and x.strip() for x in value):
         raise ConfigError(f"「{where}」は空でない文字列の配列にしてください")
     return [x.strip() for x in value]
+
+
+def _alias_list(value, where):
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        raise ConfigError(f"「{where}」は空でない文字列か別名オブジェクトの配列にしてください")
+    out = []
+    for item in value:
+        if isinstance(item, str) and item.strip():
+            out.append(item.strip())
+            continue
+        if isinstance(item, dict) and isinstance(item.get("text"), str) and item["text"].strip():
+            match = item.get("match", "contains")
+            if match not in ("contains", "exact", "prefix"):
+                raise ConfigError(f"「{where}」の match は contains・exact・prefix のどれかにしてください")
+            out.append({"text": item["text"].strip(), "match": match})
+            continue
+        raise ConfigError(f"「{where}」は空でない文字列か別名オブジェクトの配列にしてください")
+    return out
 
 
 def validate_config(data):
@@ -160,7 +351,7 @@ def validate_config(data):
             label = _resolve_label(key.strip(), known)
             if label is None:
                 raise ConfigError(f"「{kind}.aliases」のキー「{key}」は見出しにありません")
-            aliases[label] = _string_list(val, f"{kind}.aliases.{key}")
+            aliases[label] = _alias_list(val, f"{kind}.aliases.{key}")
         optional = _string_list(block.get("optional"), f"{kind}.optional")
         resolved_optional = []
         for name in optional:
@@ -168,7 +359,11 @@ def validate_config(data):
             if label is None:
                 raise ConfigError(f"「{kind}.optional」の「{name}」は見出しにありません")
             resolved_optional.append(label)
-        out[kind] = {"aliases": aliases, "extra_sections": extras, "optional": resolved_optional}
+        require_link = block.get("require_issue_link_keyword", False)
+        if not isinstance(require_link, bool):
+            raise ConfigError(f"「{kind}.require_issue_link_keyword」は true か false にしてください")
+        out[kind] = {"aliases": aliases, "extra_sections": extras, "optional": resolved_optional,
+                     "require_issue_link_keyword": require_link}
     return out
 
 
@@ -220,15 +415,22 @@ def check(text, kind, config=None):
     found = sections(text)
     problems = []
     for label, names, optional in section_plan(kind, cfg):
-        body = next((found[t] for t in found if heading_matches(t, names)), None)
+        bodies = [found[t] for t in found if heading_matches(t, names)]
+        exact_names = {normalize_title(n.get("text", "") if isinstance(n, dict) else n) for n in names}
+        exact_bodies = [found[t] for t in found if normalize_title(t) in exact_names and heading_matches(t, names)]
+        candidates = exact_bodies or bodies
+        body = next((candidate for candidate in candidates if not is_empty(candidate)), candidates[0] if candidates else None)
         if body is None:
             if optional:
                 continue
             problems.append(f"見出し「{label}」がありません")
         elif is_empty(body):
             problems.append(f"「{label}」が未記入です")
-        elif kind == "pr" and label == "関連Issue" and not has_issue_ref(body):
-            problems.append("「関連Issue」に #番号 か issue の URL がありません")
+        elif kind == "pr" and label == "関連Issue":
+            strict = bool(((cfg or {}).get("pr") or {}).get("require_issue_link_keyword"))
+            has_ref = has_linking_issue_ref(body) if strict else has_issue_ref(body)
+            if not has_ref:
+                problems.append("「関連Issue」に #番号 か issue の URL がありません")
     return problems
 
 

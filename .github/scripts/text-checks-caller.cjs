@@ -87,11 +87,19 @@ function groupHits(hits) {
   return [...byRule.values()];
 }
 
+const MAX_REPORT_LINES = 20;
+
+function formatLines(lines) {
+  const shown = lines.slice(0, MAX_REPORT_LINES).join('・');
+  const rest = lines.length - MAX_REPORT_LINES;
+  return `${shown}行目${rest > 0 ? `（ほか${rest}行）` : ''}`;
+}
+
 function formatReport(kind, result, config, key = kind) {
   const marker = `${config.marker}:${key}`;
   if (kind === 'public') {
-    const notices = (result.notices || []).map(
-      (n) => `- ${n.rule}: ${n.count}件、${n.line}行目（止めない。書いてよいか確かめる）`,
+    const notices = groupHits(result.notices || []).map(
+      (n) => `- ${n.rule}: ${n.count}件、${formatLines(n.lines)}（止めない。書いてよいか確かめる）`,
     );
     if (result.ok) {
       return [
@@ -99,7 +107,7 @@ function formatReport(kind, result, config, key = kind) {
         ...(notices.length ? ['注意だけで通す形が見つかりました。', ...notices] : []),
       ].join('\n');
     }
-    const rows = groupHits(result.hits).map((g) => `- ${g.rule}: ${g.count}件、${g.lines.join('・')}行目`);
+    const rows = groupHits(result.hits).map((g) => `- ${g.rule}: ${g.count}件、${formatLines(g.lines)}`);
     return [
       marker,
       '公開内容チェック: 要確認',
@@ -124,5 +132,6 @@ module.exports = {
   runPublicCheck,
   runFormatCheck,
   groupHits,
+  formatLines,
   formatReport,
 };

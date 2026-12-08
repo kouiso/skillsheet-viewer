@@ -17,6 +17,7 @@ const source = require('../text-checks.source.json');
 const ROOT = path.resolve(import.meta.dirname, '../..');
 const EXAMPLES = path.join(caller.CHECKS_DIR, 'examples');
 const example = (name) => readFileSync(path.join(EXAMPLES, name), 'utf8');
+const WORKFLOW = readFileSync(path.join(ROOT, '.github/workflows/text-checks.yml'), 'utf8');
 const join = (...parts) => parts.join('');
 
 function listFiles(dir) {
@@ -100,8 +101,10 @@ describe('写しが本体と同じ結果を返す（本体の examples）', () =
 });
 
 describe('このリポの見出しの設定', () => {
-  test('設定は本体の examples の設定と同じ中身', () => {
-    expect(readFileSync(caller.HEADINGS_CONFIG, 'utf8')).toBe(example('config_skillsheet_example.json'));
+  test('設定は本体の examples に、このリポのバグ報告の子見出しだけを足した中身', () => {
+    const base = JSON.parse(example('config_skillsheet_example.json'));
+    base.issue.aliases.背景.push('発生した事象の説明');
+    expect(JSON.parse(readFileSync(caller.HEADINGS_CONFIG, 'utf8'))).toEqual(base);
   });
 
   test('フォームの形（### 見出し）の本文でも通る', () => {
@@ -111,6 +114,29 @@ describe('このリポの見出しの設定', () => {
     const pr =
       '## Issue リンク / Link to Issue\nCloses #615\n\n## 概要\n直した。\n\n## 見て欲しいポイント\n- 呼び出し側\n';
     expect(caller.runFormatCheck(pr, 'pr')).toEqual({ ok: true, problems: [] });
+  });
+});
+
+describe('写しの回帰（brain 側で直した判定）', () => {
+  test('バグ報告の子見出しに書いた本文は背景欄の記入として残る', () => {
+    const issue =
+      '### (Why?)なぜ、このタスクをやるのか？\n\n### 発生した事象の説明\n- 期待される挙動：保存できる\n- 実際の挙動：保存できない\n\n### (Complete!) 完成の定義(箇条書き)\n- 保存できる\n';
+    expect(caller.runFormatCheck(issue, 'issue')).toEqual({ ok: true, problems: [] });
+  });
+
+  test('初期値の空チェックボックスだけでは記入済みにしない', () => {
+    const issue = '### (Why?)なぜ、このタスクをやるのか？\n直す。\n\n### (Complete!) 完成の定義(箇条書き)\n- [ ]\n';
+    const r = caller.runFormatCheck(issue, 'issue');
+    expect(r.ok).toBe(false);
+    expect(r.problems).toContain('「完了条件」が未記入です');
+  });
+
+  test('関連Issueの参照が HTMLコメントにだけある時は通さない', () => {
+    const pr =
+      '## Issue リンク / Link to Issue\n\nあとで書く\n<!-- Refs #615 -->\n\n## 概要\n直した。\n\n## 見て欲しいポイント\n- 呼び出し側\n';
+    const r = caller.runFormatCheck(pr, 'pr');
+    expect(r.ok).toBe(false);
+    expect(r.problems).toContain('「関連Issue」に #番号 か issue の URL がありません');
   });
 });
 
@@ -143,6 +169,15 @@ describe('公開内容チェック（呼び出し側）', () => {
     const report = caller.formatReport('public', r, config, 'public-body');
     expect(report).toContain('- 注意: パス: 1件、1行目');
     expect(report).not.toContain('/Users/example/work');
+  });
+
+  test('多数の行に当たっても結果の行番号は20件までにまとめる', () => {
+    const notices = Array.from({ length: 25 }, (_, i) => ({ rule: '注意: パス', line: i + 1, count: 1 }));
+    const report = caller.formatReport('public', { ok: true, hits: [], notices }, config, 'public-body');
+    expect(report).toContain(
+      '注意: パス: 25件、1・2・3・4・5・6・7・8・9・10・11・12・13・14・15・16・17・18・19・20行目（ほか5行）',
+    );
+    expect(report).not.toContain('21行目');
   });
 
   test('本文が空なら公開内容は OK（本体の終了コード 2）', () => {
@@ -187,6 +222,13 @@ describe('イベントと公式コメントの判定', () => {
     const own = { id: 2, user: { login: 'github-actions[bot]' }, body: `${marker}\n公式の文` };
     expect(caller.findMarkedComment([userCopy], marker)).toBeUndefined();
     expect(caller.findMarkedComment([userCopy, own], marker)).toBe(own);
+  });
+});
+
+describe('workflow', () => {
+  test('件名だけの編集は本文の検査と別の concurrency group に分かれる', () => {
+    expect(WORKFLOW).toContain("github.event.changes.body) && 'title' || 'body'");
+    expect(WORKFLOW).toContain('cancel-in-progress: true');
   });
 });
 
