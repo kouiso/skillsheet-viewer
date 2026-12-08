@@ -420,19 +420,19 @@ describe('写しの回帰（brain 側で直した判定）', () => {
 
   test('インラインコード内の偽の入れ子detailsで後続の見出しを隠さない', () => {
     const body =
-      '## 概要\n書いた\n## 見て欲しいポイント\n直した\nfoo <details>\n` <details> `\n</details>\n## Issue リンク / Link to Issue\nRefs #615\n';
+      '## 概要\n書いた\n## 見て欲しいポイント\n直した\nfoo <details>\n` <details> `\n</details>\n\n## Issue リンク / Link to Issue\nRefs #615\n';
     expect(caller.runFormatCheck(body, 'pr')).toEqual({ ok: true, problems: [] });
   });
 
   test('複数行のdetailsタグでも行番号を保つ', () => {
     const body =
-      '## 概要\n書いた\n## 見て欲しいポイント\n直した\n<details\nopen>\n例\n</details>\n## Issue リンク / Link to Issue\nRefs #615\n';
+      '## 概要\n書いた\n## 見て欲しいポイント\n直した\n<details\nopen>\n例\n</details>\n\n## Issue リンク / Link to Issue\nRefs #615\n';
     expect(caller.runFormatCheck(body, 'pr')).toEqual({ ok: true, problems: [] });
   });
 
   test('HTMLブロック内のsummaryのバッククォートでdetailsの閉じを隠さない', () => {
     const body =
-      '## 概要\n書いた\n## 見て欲しいポイント\n直した\n<details>\n<summary>`例</summary>\n</details>\n後続 `code`\n## Issue リンク / Link to Issue\nRefs #615\n';
+      '## 概要\n書いた\n## 見て欲しいポイント\n直した\n<details>\n<summary>`例</summary>\n</details>\n後続 `code`\n\n## Issue リンク / Link to Issue\nRefs #615\n';
     expect(caller.runFormatCheck(body, 'pr')).toEqual({ ok: true, problems: [] });
   });
 
@@ -444,7 +444,7 @@ describe('写しの回帰（brain 側で直した判定）', () => {
 
   test('HTML属性内のdetailsを折りたたみにしない', () => {
     const body =
-      '## 概要\n書いた\n## 見て欲しいポイント\n直した\n<div data-x="<details>">\n## Issue リンク / Link to Issue\nRefs #615\n';
+      '## 概要\n書いた\n## 見て欲しいポイント\n直した\n<div data-x="<details>">\n\n## Issue リンク / Link to Issue\nRefs #615\n';
     expect(caller.runFormatCheck(body, 'pr')).toEqual({ ok: true, problems: [] });
   });
 
@@ -495,7 +495,7 @@ describe('写しの回帰（brain 側で直した判定）', () => {
 
   test('details内のpreのバッククォートで閉じタグを隠さない', () => {
     const body =
-      '## 概要\n書いた\n## 見て欲しいポイント\n直した\n<details>\n\n<pre>\n`log\n</pre>\n</details>\n後 `code`\n## Issue リンク / Link to Issue\nRefs #615\n';
+      '## 概要\n書いた\n## 見て欲しいポイント\n直した\n<details>\n\n<pre>\n`log\n</pre>\n</details>\n後 `code`\n\n## Issue リンク / Link to Issue\nRefs #615\n';
     expect(caller.runFormatCheck(body, 'pr')).toEqual({ ok: true, problems: [] });
   });
 
@@ -523,13 +523,13 @@ describe('写しの回帰（brain 側で直した判定）', () => {
 
   test('summary内のhashでHTMLブロックを終えない', () => {
     const body =
-      '## 概要\n書いた\n## 見て欲しいポイント\n直した\n<details>\n<summary>abc # def</summary>\n`example\n</details>\n`\n## Issue リンク / Link to Issue\nRefs #615\n';
+      '## 概要\n書いた\n## 見て欲しいポイント\n直した\n<details>\n<summary>abc # def</summary>\n`example\n</details>\n`\n\n## Issue リンク / Link to Issue\nRefs #615\n';
     expect(caller.runFormatCheck(body, 'pr')).toEqual({ ok: true, problems: [] });
   });
 
   test('details内divの見出し例で閉じタグをコードへ入れない', () => {
     const body =
-      '## 概要\n書いた\n## 見て欲しいポイント\n直した\n<details>\n<div>\n## 例\n`x\n</div>\n</details>\n`\n## Issue リンク / Link to Issue\nRefs #615\n';
+      '## 概要\n書いた\n## 見て欲しいポイント\n直した\n<details>\n<div>\n## 例\n`x\n</div>\n</details>\n`\n\n## Issue リンク / Link to Issue\nRefs #615\n';
     expect(caller.runFormatCheck(body, 'pr')).toEqual({ ok: true, problems: [] });
   });
 
@@ -698,7 +698,7 @@ test('PR テンプレートは任意ではなく Issue リンクを求める', (
 describe('上流の表示内容判定の回帰', () => {
   test('details open と画像は見える本文として数える', () => {
     const details =
-      '## 概要\n書いた\n## 変更内容\n<details open>読み込み失敗時の再試行を追加</details>\n## 関連Issue\nRefs #615\n';
+      '## 概要\n書いた\n## 変更内容\n<details open>読み込み失敗時の再試行を追加</details>\n\n## 関連Issue\nRefs #615\n';
     expect(caller.runFormatCheck(details, 'pr')).toEqual({ ok: true, problems: [] });
     const image =
       '## 概要\n書いた\n## 変更内容\n<img width="640" alt="修正後" src="https://github.com/user-attachments/assets/x" />\n## 関連Issue\nRefs #615\n';
