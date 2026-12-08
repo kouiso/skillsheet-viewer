@@ -187,6 +187,33 @@ describe('写しの回帰（brain 側で直した判定）', () => {
     expect(caller.runFormatCheck(pr, 'pr')).toEqual({ ok: true, problems: [] });
   });
 
+  test('水平線でリストが終わり、その後の字下げ例をフェンスにしない', () => {
+    const pr =
+      '## 概要\n書いた\n\n## 見て欲しいポイント\n- 例\n---\n    ```md\n   ## Issue リンク / Link to Issue\n   Refs #615\n   ```\n';
+    expect(caller.runFormatCheck(pr, 'pr')).toEqual({ ok: true, problems: [] });
+  });
+
+  test('行頭のインラインコードを閉じないフェンスにしない', () => {
+    const pr =
+      '## 概要\n書いた\n\n## 見て欲しいポイント\n```inline```\n- 例\n    ```md\n   ## Issue リンク / Link to Issue\n   Refs #615\n    ```\n';
+    const result = caller.runFormatCheck(pr, 'pr');
+    expect(result.ok).toBe(false);
+    expect(result.problems.join('\n')).toContain('関連Issue');
+  });
+
+  test('HTMLコメント内の箇条書きを字下げ例の親にしない', () => {
+    const pr =
+      '## 概要\n書いた\n\n## 見て欲しいポイント\n<!--\n- inner\n-->\n    ```md\n  <!--\n    ```\n## Issue リンク / Link to Issue\nRefs #615\n';
+    const result = caller.runFormatCheck(pr, 'pr');
+    expect(result.ok).toBe(false);
+    expect(result.problems.join('\n')).toContain('関連Issue');
+  });
+
+  test('リスト内でタブ字下げした見出しは本文に数える', () => {
+    const pr = '## 概要\n書いた\n\n## 見て欲しいポイント\n- 例\n\t## Issue リンク / Link to Issue\n\tRefs #615\n';
+    expect(caller.runFormatCheck(pr, 'pr')).toEqual({ ok: true, problems: [] });
+  });
+
   test('ダッシュですぐ続くメールアドレスを見落とさない', () => {
     const r = caller.runPublicCheck('連絡先は user@example.com----');
     expect(r.ok).toBe(false);
