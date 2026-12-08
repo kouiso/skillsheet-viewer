@@ -53,7 +53,9 @@
       "!**/dist",
       "!pnpm-lock.yaml",
       "!**/*.css",
-      "!doc/dogfooding-evidence"
+      "!doc/dogfooding-evidence",
+      "!.agents/skills/review-pr/assets",
+      "!.claude/skills/review-pr/assets"
     ]
   }
 }

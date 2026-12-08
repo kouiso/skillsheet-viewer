@@ -217,7 +217,9 @@ REVOKE ALL ON FUNCTION skillsheet_private.replace_sheet(uuid, text, text, jsonb,
 REVOKE ALL ON FUNCTION skillsheet_private.create_sheet(uuid, text, jsonb, text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION skillsheet_private.delete_sheet(uuid, text, text) FROM PUBLIC;
 REVOKE CREATE ON SCHEMA skillsheet_private FROM skillsheet_document_writer;
-ALTER DEFAULT PRIVILEGES FOR ROLE skillsheet_document_writer IN SCHEMA skillsheet_private
+-- schema 限定の REVOKE は組込み既定の PUBLIC EXECUTE を消せない。writer は境界関数の
+-- owner 専用なので、今後作る関数では全局で PUBLIC EXECUTE を外す。
+ALTER DEFAULT PRIVILEGES FOR ROLE skillsheet_document_writer
   REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;
 -- membership は install 中の OWNER TO / GRANT 用で、残すと pg_dumpall の復元移植性を壊すため剥がす。
 REVOKE skillsheet_document_writer FROM CURRENT_USER;

@@ -22,7 +22,7 @@
 - **認証**: Better Auth（編集者ログイン）+ HMAC 署名の閲覧コード（`VIEWER_CODE`）
 - **Lint / Format**: Biome
 - **テスト**: Vitest
-- **ランタイム / パッケージ管理**: mise（Node 22.x）/ pnpm
+- **ランタイム / パッケージ管理**: mise（Node の版は `.node-version` を見る）/ pnpm
 
 ## プロジェクト構成
 
@@ -50,11 +50,15 @@
 すべてのコマンドはリポジトリルートで実行します。
 
 ```bash
-# 1. ランタイムの用意（mise で Node 22.x と pnpm を固定）
+# 1. ランタイムの用意（mise で Node と pnpm を固定）
 mise install
 
 # 2. 依存インストール
 pnpm install
+
+# 2'. PDF の試験（pnpm test）に要る外部コマンド: Ghostscript・ImageMagick・poppler
+#     macOS: brew install ghostscript imagemagick poppler
+#     Ubuntu / WSL2: sudo apt-get install -y ghostscript imagemagick poppler-utils
 
 # 3. DB を用意する（下の A または B。詳細は setup.md）
 
@@ -146,6 +150,7 @@ psql "$ADMIN_DATABASE_URL" -X -v ON_ERROR_STOP=1 \
 | [doc/dogfooding-test-spec.md](./doc/dogfooding-test-spec.md) | 全画面 dogfooding のテスト仕様書（元データ ↔ 正本 ↔ 画面の突合手順） |
 | [doc/dogfooding-result-20260804.md](./doc/dogfooding-result-20260804.md) | 上記の実施結果と逸脱一覧 |
 | [doc/dogfooding-evidence/](./doc/dogfooding-evidence/) | 実施結果が参照している証跡のテキスト分（JSON / サーバーログ） |
+| [doc/production-runtime-permission.md](./doc/production-runtime-permission.md) | 本番 DB の runtime 実効権限の読み取り記録と再照会手順 |
 
 ## ライセンス
 
