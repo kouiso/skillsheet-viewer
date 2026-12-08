@@ -349,6 +349,20 @@ describe('写しの回帰（brain 側で直した判定）', () => {
     expect(result.problems).toContain('見出し「関連Issue」がありません');
   });
 
+  test('コメント内のUnicode行区切りで行番号がずれない', () => {
+    const pr =
+      '<!--\u2028 メモ -->\n## 概要\n書いた\n## 見て欲しいポイント\n直した\n## Issue リンク / Link to Issue\nRefs #615\n';
+    expect(caller.runFormatCheck(pr, 'pr')).toEqual({ ok: true, problems: [] });
+  });
+
+  test('複数行コメントの中で閉じた見出し印を見出しにしない', () => {
+    const pr =
+      '## 概要\n書いた\n## 見て欲しいポイント\n直した\n<!--\n## Issue リンク / Link to Issue --> tail\nRefs #615\n';
+    const result = caller.runFormatCheck(pr, 'pr');
+    expect(result.ok).toBe(false);
+    expect(result.problems).toContain('見出し「関連Issue」がありません');
+  });
+
   test('見出し印の空白の後にあるコメントがあっても有効な見出しとして認識する', () => {
     const pr =
       '## 概要\n書いた\n## 見て欲しいポイント\n直した\n## <!-- メモ --> Issue リンク / Link to Issue\nRefs #615\n';
