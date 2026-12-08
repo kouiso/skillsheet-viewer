@@ -1,6 +1,6 @@
 ## Issue リンク / Link to Issue
 
-<!-- Issue へのリンク（あれば）を記載します。#のあとにissue番号を記載 -->
+<!-- Issue へのリンクを記載します。#のあとにissue番号を記載 -->
 
 close #
 

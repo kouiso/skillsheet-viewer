@@ -18,6 +18,7 @@ const ROOT = path.resolve(import.meta.dirname, '../..');
 const EXAMPLES = path.join(caller.CHECKS_DIR, 'examples');
 const example = (name) => readFileSync(path.join(EXAMPLES, name), 'utf8');
 const WORKFLOW = readFileSync(path.join(ROOT, '.github/workflows/text-checks.yml'), 'utf8');
+const PR_TEMPLATE = readFileSync(path.join(ROOT, '.github/pull_request_template.md'), 'utf8');
 const join = (...parts) => parts.join('');
 
 function listFiles(dir) {
@@ -687,6 +688,11 @@ describe('写しの回帰（brain 側で直した判定）', () => {
     expect(r.ok).toBe(false);
     expect(r.hits).toContainEqual({ rule: 'メールアドレス', line: 1, count: 1 });
   });
+});
+
+test('PR テンプレートは任意ではなく Issue リンクを求める', () => {
+  expect(PR_TEMPLATE).toContain('Issue へのリンクを記載します');
+  expect(PR_TEMPLATE).not.toContain('Issue へのリンク（あれば）を記載します');
 });
 
 describe('上流の表示内容判定の回帰', () => {
