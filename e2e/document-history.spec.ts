@@ -301,11 +301,9 @@ test('版の履歴の「会社から探す」を新しいタブで開いても�
     const chip = jumpNav.getByRole('link').first();
     await expect(chip).toHaveAttribute('href', new RegExp(`^/builder\\?sheet=${sheetId}#company-`));
 
-    // 中クリック・Cmd+クリックと同じく、修飾キー付きのクリックで新しいタブに開く。
-    const [tab] = await Promise.all([
-      page.context().waitForEvent('page'),
-      chip.click({ modifiers: ['ControlOrMeta'] }),
-    ]);
+    // 中クリックで新しいタブに開く。headless Chromium は Control+click を新しいタブへ割り当てず、
+    // Linux CI では page イベントが起きないまま試験時間を使い切る（macOS の Cmd+click と中クリックは開く）。
+    const [tab] = await Promise.all([page.context().waitForEvent('page'), chip.click({ button: 'middle' })]);
     try {
       await tab.waitForLoadState('networkidle');
       expect(new URL(tab.url()).searchParams.get('sheet')).toBe(sheetId);
