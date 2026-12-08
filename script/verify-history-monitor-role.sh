@@ -189,10 +189,9 @@ if (r.memberships !== 1 || r.automaticMemberships !== 1 || r.dangerousMembership
 printf '非 superuser CREATEROLE 管理接続の初回・再実行（自動 ADMIN 行のみ許可）: PASS\n'
 
 # ---- 本番（Neon）相当: superuser が一度も PUBLIC EXECUTE を剥がしていない新規 DB に、
-# 非 superuser の CREATEROLE 管理接続だけで初回導入する（#690 の must 指摘）。
-# これまでの非 superuser 試験は "postgres" db で行っており、同じ db に対して直前の初回 install
-# （110 行、superuser 接続）が PUBLIC EXECUTE を剥がし済みだったため、本番の初回導入
-# （PUBLIC EXECUTE が残ったまま非 superuser で入れる）を再現していなかった。
+# 非 superuser の CREATEROLE 管理接続だけで初回導入する。
+# "postgres" db では直前の superuser 接続の install が PUBLIC EXECUTE を剥がし済みなので、
+# 本番の初回導入（PUBLIC EXECUTE が残ったまま非 superuser で入れる）は別 db で再現する。
 "${admin[@]}" -c 'CREATE DATABASE neonlike_verify_db' >"$run_dir/neonlike-db.log" 2>&1
 neonlike_admin=(psql -X -q -v ON_ERROR_STOP=1 -h "$run_dir" -p "$port" -U monitor_verify_admin -d neonlike_verify_db)
 for migration in "$repo_dir"/drizzle/migration/*.sql; do "${neonlike_admin[@]}" -f "$migration" >>"$run_dir/neonlike-migration.log" 2>&1; done
@@ -223,6 +222,23 @@ fi
 grep -q 'MONITOR_LO_FUNCTIONS_PUBLIC_EXECUTE_RESIDUAL' "$run_dir/install-neonlike-first.log" \
   || { printf '本番相当の install が残存リスクの NOTICE を出さない\n' >&2; exit 1; }
 printf '本番相当（PUBLIC EXECUTE が残ったまま非 superuser CREATEROLE で導入）の初回 install: PASS\n'
+
+# monitor role 個別へ large object 関数の EXECUTE が直接付くと、PUBLIC 経由ではなくても
+# READ WRITE を明示した接続から永続データを書ける。非 superuser の install では剥がせないので、
+# 黙って通さず最終検査で止まることを確かめる。
+"${neonlike_admin[@]}" -c 'GRANT EXECUTE ON FUNCTION pg_catalog.lo_create(oid) TO monitor_verify_neonlike_ro' \
+  >"$run_dir/neonlike-pollute-direct-lo.log" 2>&1
+if install_role neonlike_verify_db monitor_verify_neonlike_ro monitor_verify_neonlike_mgr \
+    >"$run_dir/install-neonlike-direct-lo.log" 2>&1; then
+  printf 'monitor role への直接 GRANT があっても本番相当の install が通った\n' >&2; exit 1
+fi
+grep -q 'MONITOR_PERMISSION_LEAK' "$run_dir/install-neonlike-direct-lo.log" \
+  || { printf 'monitor role への直接 GRANT の停止理由が違う\n' >&2; exit 1; }
+"${neonlike_admin[@]}" -c 'REVOKE EXECUTE ON FUNCTION pg_catalog.lo_create(oid) FROM monitor_verify_neonlike_ro' \
+  >"$run_dir/neonlike-unpollute-direct-lo.log" 2>&1
+install_role neonlike_verify_db monitor_verify_neonlike_ro monitor_verify_neonlike_mgr \
+  >"$run_dir/install-neonlike-direct-lo-fixed.log" 2>&1
+printf 'monitor role への large object 直接 GRANT は MONITOR_PERMISSION_LEAK で停止・除去後は収束: PASS\n'
 
 neonlike_monitor=(psql -X -q -At -v ON_ERROR_STOP=1 -h "$run_dir" -p "$port" -U monitor_verify_neonlike_ro -d neonlike_verify_db)
 [[ "$("${neonlike_monitor[@]}" -c 'SHOW transaction_read_only')" == on ]] \
@@ -302,6 +318,8 @@ printf 'monitor 接続の既定 transaction_read_only=on: PASS\n'
 [[ "$("${monitor[@]}" -c 'SELECT count(*) FROM public.document_versions')" == 1 ]] || { printf 'document_versions が読めない\n' >&2; exit 1; }
 [[ "$("${monitor[@]}" -c 'SELECT count(*) FROM public.deleted_documents')" == 1 ]] || { printf 'deleted_documents が読めない\n' >&2; exit 1; }
 expect_sqlstate_42501 'monitor role の large object 作成' 'SELECT lo_create(0)' "$run_dir/monitor-lo-create.log"
+expect_sqlstate_42501 'monitor role の large object bytea 作成' "SELECT lo_from_bytea(0, '\\x00'::bytea)" "$run_dir/monitor-lo-from-bytea.log"
+expect_sqlstate_42501 'monitor role の large object 書込み' "SELECT lowrite(0, decode('00', 'hex'))" "$run_dir/monitor-lowrite.log"
 expect_sqlstate_42501 'monitor role の INSERT' "INSERT INTO public.document_versions (sheet_id, owner_id, revision, title, blocks, action, transaction_id) VALUES ('dddddddd-0000-4000-8000-000000000001', 'x', 99, 'x', '[]', 'save', 101)" "$run_dir/monitor-insert.log"
 printf '履歴2表の SELECT 可・INSERT 拒否（SQLSTATE 42501）: PASS\n'
 
@@ -446,6 +464,8 @@ if (r.memberships !== 0) bad.push("membership が剥がれていない");
 if (bad.length) { console.error(bad.join(" / ")); process.exit(1); }
 ' "$run_dir/role-catalog-after.json"
 expect_sqlstate_42501 '収束後の large object 作成' 'SELECT lo_create(0)' "$run_dir/converge-lo-create.log"
+expect_sqlstate_42501 '収束後の large object bytea 作成' "SELECT lo_from_bytea(0, '\\x00'::bytea)" "$run_dir/converge-lo-from-bytea.log"
+expect_sqlstate_42501 '収束後の large object 書込み' "SELECT lowrite(0, decode('00', 'hex'))" "$run_dir/converge-lowrite.log"
 expect_sqlstate_42501 '収束後の INSERT' "INSERT INTO public.document_versions (sheet_id, owner_id, revision, title, blocks, action, transaction_id) VALUES ('dddddddd-0000-4000-8000-000000000001', 'x', 98, 'x', '[]', 'save', 102)" "$run_dir/converge-insert.log"
 expect_sqlstate_42501 '収束後の skill_sheets の読取' 'SELECT count(*) FROM public.skill_sheets' "$run_dir/converge-select.log"
 [[ "$("${monitor[@]}" -c 'SELECT count(*) FROM public.document_versions')" == 1 ]] || { printf '収束後に履歴表が読めない\n' >&2; exit 1; }
@@ -535,6 +555,36 @@ printf 'local all monitor_verify_ro trust\n' | cat - "$run_dir/data/pg_hba.conf"
 mv "$run_dir/pg_hba.new" "$run_dir/data/pg_hba.conf"
 "${admin[@]}" -c 'SELECT pg_reload_conf()' >>"$run_dir/scram-reload.log" 2>&1
 printf 'password の scram ログイン（正しい値で通り、誤った値で落ちる）: PASS\n'
+
+# ---- superuser の管理接続では pg_stat_statements.track=all でも、install は password を統計へ残さない ----
+# pg_stat_statements は shared preload が要るので、使い捨て cluster だけを再起動して載せる。
+"${admin[@]}" -c "ALTER SYSTEM SET shared_preload_libraries = 'pg_stat_statements'" >"$run_dir/pgss-on.log" 2>&1
+pg_ctl -D "$run_dir/data" -l "$run_dir/server.log" -o "-c listen_addresses='' -k '$run_dir' -p $port" -w restart \
+  >>"$run_dir/pgss-restart.log" 2>&1
+# track の設定名は library を読み込んだ後でないと認識されない。
+"${admin[@]}" -c "ALTER SYSTEM SET pg_stat_statements.track = 'all'" >>"$run_dir/pgss-on.log" 2>&1
+"${admin[@]}" -c 'SELECT pg_reload_conf()' >"$run_dir/pgss-reload.log" 2>&1
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  [[ "$("${admin_out[@]}" -c 'SHOW pg_stat_statements.track' 2>/dev/null)" == all ]] && break
+  sleep 0.3
+done
+[[ "$("${admin_out[@]}" -c 'SHOW pg_stat_statements.track')" == all ]] || { printf 'pg_stat_statements.track=all が効かない\n' >&2; exit 1; }
+"${admin[@]}" >"$run_dir/pgss-extension.log" 2>&1 <<'SQL'
+CREATE EXTENSION IF NOT EXISTS pg_stat_statements;
+-- extension の初期設定は集計 view へ PUBLIC SELECT を付ける。履歴監視 role の「public の他表を読めない」
+-- 宣言と衝突するので、この検証 cluster では管理者だけが読める形に戻す。
+REVOKE SELECT ON pg_stat_statements FROM PUBLIC;
+REVOKE SELECT ON pg_stat_statements_info FROM PUBLIC;
+SQL
+"${admin[@]}" -c 'SELECT pg_stat_statements_reset()' >"$run_dir/pgss-reset.log" 2>&1
+# 対照: track=all の時は、コメントを残した照会が統計へ見える。これが見えないと下の試験が空振りになる。
+"${admin[@]}" -c 'SELECT /*synthetic-pgss-control-marker*/ 1' >"$run_dir/pgss-control.log" 2>&1
+pgss_control_count="$("${admin_out[@]}" -c "SELECT count(*) FROM pg_stat_statements WHERE query LIKE '%synthetic-pgss-control-marker%'")"
+[[ "$pgss_control_count" -gt 0 ]] || { printf 'pg_stat_statements の対照クエリが統計へ出ない（試験が成り立たない）\n' >&2; exit 1; }
+install_role >"$run_dir/install-pgss.log" 2>&1
+pgss_password_leaked="$("${admin_out[@]}" -c "SELECT EXISTS (SELECT FROM pg_stat_statements WHERE query LIKE '%synthetic-monitor-verify-only%')")"
+[[ "$pgss_password_leaked" == f ]] || { printf 'pg_stat_statements.track=all でも install の password が統計へ残った\n' >&2; exit 1; }
+printf 'superuser の管理接続は pg_stat_statements.track=all でも install が通り password は統計に残らない: PASS\n'
 
 # ---- superuser の管理接続では auto_explain が全件ログでも、install は password をログへ出さない ----
 # 管理 role だけに auto_explain の全件ログ（Query Parameters 付き）を設定する。role の設定は reload を待たずに次の接続から効く。

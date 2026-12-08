@@ -255,15 +255,13 @@ $$;
 -- 実 superuser でもないため、PUBLIC からの REVOKE が原理的にできない（PostgreSQL の権限モデル:
 -- REVOKE は owner・GRANT OPTION 保持者・superuser のいずれかにしか許されない）。この経路を
 -- MONITOR_LO_FUNCTIONS_PRIVILEGED で止めると、本番ではこの役目の install 自体が常に失敗し、
--- 読取専用 role を一切作れなくなる（#690 の must 指摘）。
+-- 読取専用 role を一切作れなくなる。
 -- そのため非 superuser の管理接続では、PUBLIC EXECUTE が残っていても install は止めず、
 -- NOTICE で既知の残存リスクを明示するだけにする。残るリスクは「monitor 資格情報が漏洩し、
 -- 明示的な READ WRITE transaction で使われた場合、large object 関数経由で永続データを書ける」
 -- という一点に限られる（履歴2表への直接 DML・他 schema の読取は、この DO 節の前後にある
--- GRANT/REVOKE と末尾の検査で引き続き閉じている）。このリスクを無くす設計（Neon サポートへ
--- 一度だけの REVOKE 依頼・監視を固定の照会だけ返す経路に作り直す・資格情報の運用強化を受け入れる、等）の
--- 選択は本番・費用の判断が要るため、決定者を明記した上で doc/document-history-operation.md に残す
--- （2026-12-06 時点で未決定。決定者: 磯貝さん）。
+-- GRANT/REVOKE と末尾の検査で引き続き閉じている）。このリスクを無くす設計は本番・費用の
+-- 判断が要るため、doc/document-history-operation.md で運用前の判断事項として扱う。
 DO $$
 DECLARE
   f record;
@@ -288,8 +286,8 @@ BEGIN
       USING HINT = '非 superuser の管理接続では large object 関数（pg_catalog.lo_* / loread / lowrite）の'
         || ' PUBLIC EXECUTE を剥がせない（所有者が bootstrap superuser のため、REVOKE の権限が無い）。'
         || ' monitor 資格情報が漏洩し明示的な READ WRITE transaction で使われると、large object 経由で'
-        || ' 永続データを書ける残存リスクがある。閉じる設計の選定は本番・費用の判断が要るため'
-        || ' doc/document-history-operation.md の記載と決定者（磯貝さん）の判断を待つ。';
+        || ' 永続データを書ける残存リスクがある。閉じ方は doc/document-history-operation.md の'
+        || ' 残存リスクの項を見る。';
   END IF;
 END
 $$;

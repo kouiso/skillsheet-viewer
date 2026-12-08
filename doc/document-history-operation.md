@@ -148,11 +148,11 @@ pnpm exec tsx script/history-capacity-monitor.ts --sample sample-1.json --sample
 
    1. 非 superuser の `CREATEROLE` 管理接続で、この手順どおりに install する。
    2. `PUBLIC` 実行権が残ったままなので、**monitor 資格情報が漏洩し、何者かが明示的な `READ WRITE` transaction でそれを使うと、large object 関数経由で永続データを書ける**残存リスクが残る。履歴2表への直接 DML・他 schema の読取・membership の悪用は、この install の他の収束・検査で引き続き閉じている。
-   3. このリスクを閉じる設計（Neon サポートへ一度だけの `REVOKE` 実行を依頼する／監視に SQL ログイン資格情報を渡さず固定の照会結果だけを返す経路に作り直す／資格情報のローテーションと監査だけで引き受ける、等）は、本番・費用の判断が要るため未決定（決定者: 磯貝さん。2026-12-06 時点、#690 の must 指摘を受けて記載）。決まるまでは、上記の残存リスクを承知の上で運用する。
+   3. 本番で role を作る前に、リポジトリの持ち主がこのリスクの閉じ方を選ぶか、残存リスクを受け入れるかを決める。閉じ方の候補は、Neon サポートへ一度だけの `REVOKE` 実行を依頼する、監視に SQL ログイン資格情報を渡さず固定の照会結果だけを返す経路に作り直す、資格情報のローテーションと監査だけで引き受ける、のいずれかである。本番・費用の判断が要るため、install の実行はこの決定の後に限る。
 
    将来 large object が必要になっても PUBLIC へ戻さず、監査したうえで専用 role へだけ GRANT する。
 
-   管理接続が superuser の時は、install が session 内で `log_parameter_max_length` と `log_parameter_max_length_on_error` を 0 に、`auto_explain.log_min_duration` を -1 にしてからパスワードを読む。実行中に reload されても、session 内の値は戻らない。superuser ではない時はこの予防が効かないので、install の実行中は PostgreSQL の設定ファイルを変えず、`pg_reload_conf()` や server の reload も行わない。設定の再読込が入ると、入力前の判定と実際のログ設定がずれてパスワードがサーバーログへ残る経路が残る。
+   管理接続が superuser の時は、install が session 内で `log_parameter_max_length` と `log_parameter_max_length_on_error` を 0 に、`auto_explain.log_min_duration` を -1 に、`pg_stat_statements.track` を none にしてからパスワードを読む。実行中に reload されても、session 内の値は戻らない。superuser ではない時はこの予防が効かないので、install の実行中は PostgreSQL の設定ファイルを変えず、`pg_reload_conf()` や server の reload も行わない。設定の再読込が入ると、入力前の判定と実際のログ設定がずれてパスワードがサーバーログへ残る経路が残る。
 
 3. `pg_service.conf`（0600）に `[history-monitor]` の節を作り、作った role で確かめる。確かめること: `SELECT count(*) FROM public.document_versions` が読める、明示的な `READ WRITE` transaction でも `INSERT` が権限不足で失敗する、接続し直して `SHOW transaction_read_only` が `on`。`SELECT lo_create(0)` は、large object 関数の `PUBLIC` 実行権を剥がせた時（ローカルの superuser 検証）だけ権限不足で失敗する。本番（Neon、非 superuser）では上記の残存リスクのとおり成功し得るため、失敗しないこと自体は異常ではない（上記「残存リスクが残る」を参照）。
 
