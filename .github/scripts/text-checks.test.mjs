@@ -336,6 +336,12 @@ describe('写しの回帰（brain 側で直した判定）', () => {
     expect(caller.runFormatCheck(pr, 'pr')).toEqual({ ok: true, problems: [] });
   });
 
+  test('字下げコードのHTMLコメント例は表示される本文として数える', () => {
+    const pr =
+      '## 概要\n書いた\n\n## 見て欲しいポイント\n- [ ]\n  ### 例\n      <!-- 例 -->\n## Issue リンク / Link to Issue\nRefs #615\n';
+    expect(caller.runFormatCheck(pr, 'pr')).toEqual({ ok: true, problems: [] });
+  });
+
   test('入れ子の小見出しだけでは必須欄を記入済みにしない', () => {
     const pr =
       '## 概要\n書いた\n\n## 見て欲しいポイント\n- \n    - ## API\n## Issue リンク / Link to Issue\nRefs #615\n';
