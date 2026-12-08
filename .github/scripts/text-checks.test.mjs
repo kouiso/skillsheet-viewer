@@ -391,6 +391,62 @@ describe('写しの回帰（brain 側で直した判定）', () => {
     expect(caller.runFormatCheck(pr, 'pr')).toEqual({ ok: true, problems: [] });
   });
 
+  test('インラインコード内のdetailsタグで後続の見出しを隠さない', () => {
+    const body =
+      '## 概要\n書いた\n## 見て欲しいポイント\n直した\n` <details> ` 例\n## Issue リンク / Link to Issue\nRefs #615\n';
+    expect(caller.runFormatCheck(body, 'pr')).toEqual({ ok: true, problems: [] });
+  });
+
+  test('HTMLコメント内のdetailsタグで後続の見出しを隠さない', () => {
+    const body =
+      '## 概要\n書いた\n## 見て欲しいポイント\n直した\n<!-- <details> -->\n## Issue リンク / Link to Issue\nRefs #615\n';
+    expect(caller.runFormatCheck(body, 'pr')).toEqual({ ok: true, problems: [] });
+  });
+
+  test('detailsと同じ行のタグの外の本文を表示本文として数える', () => {
+    const body =
+      '## 概要\n書いた\n## 見て欲しいポイント\n直した\n## Issue リンク / Link to Issue\nRefs #615 <details>\n例\n</details>\n';
+    expect(caller.runFormatCheck(body, 'pr')).toEqual({ ok: true, problems: [] });
+  });
+
+  test('入れ子の空チェックボックスだけでは必須欄を記入済みにしない', () => {
+    const body =
+      '## 概要\n書いた\n## 見て欲しいポイント\n- [ ] TODO\n    - [ ]\n## Issue リンク / Link to Issue\nRefs #615\n';
+    const result = caller.runFormatCheck(body, 'pr');
+    expect(result.ok).toBe(false);
+    expect(result.problems).toContain('「変更内容」が未記入です');
+  });
+
+  test('インラインコード内の偽の入れ子detailsで後続の見出しを隠さない', () => {
+    const body =
+      '## 概要\n書いた\n## 見て欲しいポイント\n直した\nfoo <details>\n` <details> `\n</details>\n## Issue リンク / Link to Issue\nRefs #615\n';
+    expect(caller.runFormatCheck(body, 'pr')).toEqual({ ok: true, problems: [] });
+  });
+
+  test('複数行のdetailsタグでも行番号を保つ', () => {
+    const body =
+      '## 概要\n書いた\n## 見て欲しいポイント\n直した\n<details\nopen>\n例\n</details>\n## Issue リンク / Link to Issue\nRefs #615\n';
+    expect(caller.runFormatCheck(body, 'pr')).toEqual({ ok: true, problems: [] });
+  });
+
+  test('HTMLブロック内のsummaryのバッククォートでdetailsの閉じを隠さない', () => {
+    const body =
+      '## 概要\n書いた\n## 見て欲しいポイント\n直した\n<details>\n<summary>`例</summary>\n</details>\n後続 `code`\n## Issue リンク / Link to Issue\nRefs #615\n';
+    expect(caller.runFormatCheck(body, 'pr')).toEqual({ ok: true, problems: [] });
+  });
+
+  test('リンク先の山括弧内のdetailsを折りたたみにしない', () => {
+    const body =
+      '## 概要\n書いた\n## 見て欲しいポイント\n直した\n[x](<details>)\n## Issue リンク / Link to Issue\nRefs #615\n';
+    expect(caller.runFormatCheck(body, 'pr')).toEqual({ ok: true, problems: [] });
+  });
+
+  test('HTML属性内のdetailsを折りたたみにしない', () => {
+    const body =
+      '## 概要\n書いた\n## 見て欲しいポイント\n直した\n<div data-x="<details>">\n## Issue リンク / Link to Issue\nRefs #615\n';
+    expect(caller.runFormatCheck(body, 'pr')).toEqual({ ok: true, problems: [] });
+  });
+
   test('字下げしたN/Aの出力例を表示本文として扱う', () => {
     const pr = '## 概要\n書いた\n## 見て欲しいポイント\n    N/A  N/A\n## Issue リンク / Link to Issue\nRefs #615\n';
     expect(caller.runFormatCheck(pr, 'pr')).toEqual({ ok: true, problems: [] });

@@ -44,6 +44,13 @@ HEADING = re.compile(r"^[ \t]*(#{1,6})[ \t]+(.*?)[ \t]*#*[ \t]*$")
 LIST_ITEM = re.compile(r"^(?P<indent>[ \t]*)(?P<marker>[-+*]|\d{1,9}[.)])(?P<space>[ \t]+|$)")
 FENCE_START = re.compile(r"^[^\S\n]*(`{3,}|~{3,})")
 THEMATIC_BREAK = re.compile(r"^[ \t]*(?:(?:\*[ \t]*){3,}|(?:_[ \t]*){3,}|(?:-[ \t]*){3,})$")
+DETAILS_OPEN_TAG = re.compile(r"<details(?=[\s>/])(?:[^<>]*)?>", re.I)
+DETAILS_CLOSE_TAG = re.compile(r"</details\s*>", re.I)
+HTML_TAG_START = re.compile(r"</?[A-Za-z][A-Za-z0-9-]*(?=[\s/>])")
+HTML_BLOCK_START = re.compile(
+    r"</?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?=[\s/>])",
+    re.I,
+)
 EMPTY_WORDS = {"", "-", "ー", "なし", "未記入", "tbd", "todo", "n/a"}
 
 
@@ -353,6 +360,46 @@ def match_heading(line, container_indent=0):
     return m
 
 
+def html_tag_end(text, start):
+    """HTML タグの終端を返す。引用符の中の > はタグの終端にしない。"""
+    if not HTML_TAG_START.match(text, start):
+        return None
+    i = start + (2 if text.startswith("</", start) else 1)
+    while i < len(text) and (text[i].isalnum() or text[i] == "-"):
+        i += 1
+    quote = None
+    while i < len(text):
+        ch = text[i]
+        if quote:
+            if ch == quote:
+                quote = None
+        elif ch in "'\"":
+            quote = ch
+        elif ch == ">":
+            return i + 1
+        i += 1
+    return None
+
+
+def html_block_line_start(text, start):
+    """CommonMark の type 1-6 の HTML ブロックを始める位置なら True。"""
+    line_start = text.rfind("\n", 0, start) + 1
+    leading = text[line_start:start]
+    if leading.strip() or visual_width(leading) > 3:
+        return False
+    return HTML_BLOCK_START.match(text, start) is not None
+
+
+def angle_link_destination(text, start):
+    """[x](<...>) のリンク先の <...> の中なら True。"""
+    line_start = text.rfind("\n", 0, start) + 1
+    opener = text.rfind("](", line_start, start)
+    if opener == -1:
+        return False
+    between = text[opener + 2:start]
+    return bool(re.fullmatch(r"\s*", between)) and ")" not in between
+
+
 def strip_html_comments(text):
     """Markdown で表示されない HTML コメントだけを外す。
 
@@ -397,16 +444,25 @@ def strip_html_comments(text):
     i = 0
     in_comment = False
     in_comment_owner = None
+    details_depth = 0
+    html_block_active = False
     code_ticks = 0
     fence = None
     at_line_start = True
     line_blank = True
     end_of_text = len(text)
+
+    def emit_chunk(chunk):
+        if details_depth:
+            out.append("".join(ch for ch in chunk if ch == "\n"))
+        else:
+            out.append(chunk)
+
     while i < end_of_text:
         if at_line_start and not in_comment and code_ticks == 0 and i in code_line_starts:
             line_end = text.find("\n", i)
             end = end_of_text if line_end == -1 else line_end + 1
-            out.append(text[i:end])
+            emit_chunk(text[i:end])
             i = end
             at_line_start = True
             continue
@@ -439,14 +495,14 @@ def strip_html_comments(text):
                         is_fence_line = True
             if is_fence_line:
                 end = end_of_text if line_end == end_of_text else line_end + 1
-                out.append(text[i:end])
+                emit_chunk(text[i:end])
                 i = end
                 at_line_start = True
                 continue
         if fence is not None:
             newline = text.find("\n", i)
             end = end_of_text if newline == -1 else newline + 1
-            out.append(text[i:end])
+            emit_chunk(text[i:end])
             i = end
             at_line_start = True
             continue
@@ -487,13 +543,15 @@ def strip_html_comments(text):
                 run = 1
                 while i + run < end_of_text and text[i + run] == "`":
                     run += 1
-                out.append(text[i:i + run])
+                if not details_depth:
+                    out.append(text[i:i + run])
                 line_blank = False
                 if run == code_ticks:
                     code_ticks = 0
                 i += run
             else:
-                out.append(ch)
+                if ch == "\n" or not details_depth:
+                    out.append(ch)
                 at_line_start = ch == "\n"
                 if ch == "\n":
                     # コードスパンは段落をまたがない。見出しは空行がなくても段落を切る。
@@ -531,7 +589,37 @@ def strip_html_comments(text):
             i += 4
             at_line_start = False
             continue
-        if ch == "`" and backslashes % 2 == 0:
+        if not html_block_active and html_block_line_start(text, i):
+            html_block_active = True
+            code_ticks = 0
+        details_close = DETAILS_CLOSE_TAG.match(text, i)
+        if details_close and backslashes % 2 == 0 and not angle_link_destination(text, i):
+            details_depth = max(0, details_depth - 1)
+            tag_text = details_close.group(0)
+            out.append("\n" * tag_text.count("\n"))
+            i = details_close.end()
+            at_line_start = False
+            line_blank = False
+            continue
+        details_open = DETAILS_OPEN_TAG.match(text, i)
+        if details_open and backslashes % 2 == 0 and not angle_link_destination(text, i):
+            if not details_open.group(0).rstrip().endswith("/>"):
+                details_depth += 1
+            tag_text = details_open.group(0)
+            out.append("\n" * tag_text.count("\n"))
+            i = details_open.end()
+            at_line_start = False
+            line_blank = False
+            continue
+        tag_end = html_tag_end(text, i)
+        if tag_end is not None and backslashes % 2 == 0 and not angle_link_destination(text, i):
+            tag_text = text[i:tag_end]
+            out.append("\n" * tag_text.count("\n"))
+            i = tag_end
+            at_line_start = False
+            line_blank = False
+            continue
+        if ch == "`" and backslashes % 2 == 0 and not html_block_active:
             line_start = text.rfind("\n", 0, i) + 1
             leading = text[line_start:i]
             container = line_container_starts.get(line_start, 0)
@@ -544,15 +632,19 @@ def strip_html_comments(text):
                 run += 1
             closing = re.search(r"(?<!`)" + "`" * run + r"(?!`)", text[i + run:])
             code_ticks = run if closing and not indented_code_start else 0
-            out.append(text[i:i + run])
+            if not details_depth:
+                out.append(text[i:i + run])
             line_blank = False
             i += run
             at_line_start = False
             continue
 
-        out.append(ch)
+        if ch == "\n" or not details_depth:
+            out.append(ch)
         at_line_start = ch == "\n"
         if ch == "\n":
+            if line_blank:
+                html_block_active = False
             line_blank = True
         elif not ch.isspace():
             line_blank = False
@@ -606,23 +698,6 @@ def strip_fenced_code(text):
             continue
         out.append(line)
     return "\n".join(out)
-
-
-DETAILS_OPEN = re.compile(r"<details\b", re.I)
-DETAILS_CLOSE = re.compile(r"</details\s*>", re.I)
-
-
-def details_lines(text, code_lines):
-    """details の中の行番号を返す。たたみ込みの中だけを必須欄の記入に数えない。"""
-    out = set()
-    depth = 0
-    for line_no, line in enumerate(markdown_lines(text)):
-        opens = 0 if line_no in code_lines else len(DETAILS_OPEN.findall(line))
-        closes = 0 if line_no in code_lines else len(DETAILS_CLOSE.findall(line))
-        if depth or opens:
-            out.add(line_no)
-        depth = max(0, depth + opens - closes)
-    return out
 
 
 WIDTH = str.maketrans({
@@ -679,7 +754,6 @@ def section_maps(text):
     text = markdown_newlines(text)
     list_indented, line_containers, code_lines, line_section_containers = scan_list_fences(text)
     original_lines = markdown_lines(text)
-    hidden_lines = details_lines(text, code_lines)
     text = strip_html_comments(text)
     stripped_lines = markdown_lines(text)
     out = {}
@@ -687,8 +761,6 @@ def section_maps(text):
     direct_lines_out = {}
     open_sections = []
     for line_no, line in enumerate(stripped_lines):
-        if line_no in hidden_lines:
-            continue
         original_line = original_lines[line_no]
         # ブロック構造はコメント除去前の行で決める。コメントを消した後の文字の
         # 連結で見出しを新設せず、見出しの中のコメントだけは表示名から外す。
@@ -766,7 +838,11 @@ def is_empty(body):
     # チェックボックスの印（[ ]・[x]）は中身の有無に関係ないので外す。
     rest = []
     for ln in markdown_lines(body):
-        if (ln.startswith("    ") or ln.startswith("\t")) and ln.strip():
+        checkbox_artifact = re.fullmatch(
+            r"(?:[-+*]|\d{1,9}[.)])?\s*\[\s*[xX]?\]\s*",
+            ln.strip(),
+        )
+        if (ln.startswith("    ") or ln.startswith("\t")) and ln.strip() and not checkbox_artifact:
             # 字下げコードの出力例は表示される本文なので、中身が N/A だけでも空欄にしない。
             return False
         line = re.sub(r"^\[\s*[xX]?\]\s*", "", ln.strip().lstrip("-*• ")).strip()
