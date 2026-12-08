@@ -369,6 +369,33 @@ describe('写しの回帰（brain 側で直した判定）', () => {
     expect(caller.runFormatCheck(pr, 'pr')).toEqual({ ok: true, problems: [] });
   });
 
+  test('details内のコメント例で関連Issueを記入済みにしない', () => {
+    const pr =
+      '## 概要\n書いた\n## 見て欲しいポイント\n直した\n<details>\nfoo <!--\n## Issue リンク / Link to Issue\nRefs #615\n-->\n</details>\n';
+    const result = caller.runFormatCheck(pr, 'pr');
+    expect(result.ok).toBe(false);
+    expect(result.problems).toContain('見出し「関連Issue」がありません');
+  });
+
+  test('details内の見出し例で関連Issueを記入済みにしない', () => {
+    const pr =
+      '## 概要\n書いた\n## 見て欲しいポイント\n直した\n<details>\n## Issue リンク / Link to Issue\nRefs #615\n</details>\n';
+    const result = caller.runFormatCheck(pr, 'pr');
+    expect(result.ok).toBe(false);
+    expect(result.problems).toContain('見出し「関連Issue」がありません');
+  });
+
+  test('閉じたdetailsの後の見出しは表示本文として扱う', () => {
+    const pr =
+      '## 概要\n書いた\n## 見て欲しいポイント\n直した\n<details>\n例\n</details>\n\n## Issue リンク / Link to Issue\nRefs #615\n';
+    expect(caller.runFormatCheck(pr, 'pr')).toEqual({ ok: true, problems: [] });
+  });
+
+  test('字下げしたN/Aの出力例を表示本文として扱う', () => {
+    const pr = '## 概要\n書いた\n## 見て欲しいポイント\n    N/A  N/A\n## Issue リンク / Link to Issue\nRefs #615\n';
+    expect(caller.runFormatCheck(pr, 'pr')).toEqual({ ok: true, problems: [] });
+  });
+
   test('見出し印の後のUnicode行区切りを空白にしない', () => {
     const pr = '## 概要\n書いた\n## 見て欲しいポイント\n直した\n##\u2028Issue リンク / Link to Issue\nRefs #615\n';
     const result = caller.runFormatCheck(pr, 'pr');
