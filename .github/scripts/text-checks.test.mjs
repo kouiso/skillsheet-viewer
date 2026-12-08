@@ -363,6 +363,34 @@ describe('写しの回帰（brain 側で直した判定）', () => {
     expect(result.problems).toContain('見出し「関連Issue」がありません');
   });
 
+  test('段落内コメントを見出しが切る時は見出しを飲み込まない', () => {
+    const pr =
+      '## 概要\n書いた\n## 見て欲しいポイント\nfoo <!--\n## Issue リンク / Link to Issue --> tail\nRefs #615\n';
+    expect(caller.runFormatCheck(pr, 'pr')).toEqual({ ok: true, problems: [] });
+  });
+
+  test('見出し印の後のUnicode行区切りを空白にしない', () => {
+    const pr = '## 概要\n書いた\n## 見て欲しいポイント\n直した\n##\u2028Issue リンク / Link to Issue\nRefs #615\n';
+    const result = caller.runFormatCheck(pr, 'pr');
+    expect(result.ok).toBe(false);
+    expect(result.problems).toContain('見出し「関連Issue」がありません');
+  });
+
+  test('Unicode空白で区切った未記入の印だけの欄を記入済みにしない', () => {
+    const pr = '## 概要\n書いた\n## 見て欲しいポイント\nなし\u2028未記入\n## Issue リンク / Link to Issue\nRefs #615\n';
+    const result = caller.runFormatCheck(pr, 'pr');
+    expect(result.ok).toBe(false);
+    expect(result.problems).toContain('「変更内容」が未記入です');
+  });
+
+  test('複数行コメントの後の未記入の印だけの欄を記入済みにしない', () => {
+    const pr =
+      '## 概要\n書いた\n## 見て欲しいポイント\n<!--\n## fake --> なし\n## Issue リンク / Link to Issue\nRefs #615\n';
+    const result = caller.runFormatCheck(pr, 'pr');
+    expect(result.ok).toBe(false);
+    expect(result.problems).toContain('「変更内容」が未記入です');
+  });
+
   test('見出し印の空白の後にあるコメントがあっても有効な見出しとして認識する', () => {
     const pr =
       '## 概要\n書いた\n## 見て欲しいポイント\n直した\n## <!-- メモ --> Issue リンク / Link to Issue\nRefs #615\n';
