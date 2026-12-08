@@ -173,6 +173,20 @@ describe('写しの回帰（brain 側で直した判定）', () => {
     expect(result.problems.join('\n')).toContain('関連Issue');
   });
 
+  test('タブで字下げした例の見出しは本文に数えない', () => {
+    const pr =
+      '## 概要\n書いた\n\n## 見て欲しいポイント\n\t```md\n\t## Issue リンク / Link to Issue\n\tRefs #615\n\t```\n';
+    const result = caller.runFormatCheck(pr, 'pr');
+    expect(result.ok).toBe(false);
+    expect(result.problems.join('\n')).toContain('関連Issue');
+  });
+
+  test('浅いリスト内フェンスは字下げの無い行で終わる', () => {
+    const pr =
+      '## 概要\n書いた\n\n## 見て欲しいポイント\n- 例\n  ```md\n  inside\ncode\n  ## Issue リンク / Link to Issue\n  Refs #615\n';
+    expect(caller.runFormatCheck(pr, 'pr')).toEqual({ ok: true, problems: [] });
+  });
+
   test('ダッシュですぐ続くメールアドレスを見落とさない', () => {
     const r = caller.runPublicCheck('連絡先は user@example.com----');
     expect(r.ok).toBe(false);
