@@ -244,6 +244,38 @@ describe('写しの回帰（brain 側で直した判定）', () => {
     expect(result.problems.join('\n')).toContain('関連Issue');
   });
 
+  test('リスト内で折り返した関連Issue参照は本文に残る', () => {
+    const pr =
+      '## 概要\n書いた\n\n## 見て欲しいポイント\n- item\n  ## Issue リンク / Link to Issue\n  段落の始まり\nRefs #615\n';
+    expect(caller.runFormatCheck(pr, 'pr')).toEqual({ ok: true, problems: [] });
+  });
+
+  test('字下げコード内のバッククート列を切り出し後のフェンスにしない', () => {
+    const pr =
+      '## 概要\n書いた\n\n## 見て欲しいポイント\n- item\n  ## Issue リンク / Link to Issue\n      ```md\n      code\n    Refs #615\n';
+    expect(caller.runFormatCheck(pr, 'pr')).toEqual({ ok: true, problems: [] });
+  });
+
+  test('リスト内HTMLコメントの中のフェンスは開かない', () => {
+    const pr =
+      '## 概要\n書いた\n\n## 見て欲しいポイント\n直した\n- <!--\n  ```md\n  -->\n  ## Issue リンク / Link to Issue\n  Refs #615\n';
+    expect(caller.runFormatCheck(pr, 'pr')).toEqual({ ok: true, problems: [] });
+  });
+
+  test('箇条書き行の字下げコードはフェンスを開かない', () => {
+    const pr =
+      '## 概要\n書いた\n\n## 見て欲しいポイント\n-     ```md\n  ## Issue リンク / Link to Issue\n  Refs #615\n';
+    expect(caller.runFormatCheck(pr, 'pr')).toEqual({ ok: true, problems: [] });
+  });
+
+  test('リスト内HTMLコメントの中の参照は本文に数えない', () => {
+    const pr =
+      '## 概要\n書いた\n\n## 見て欲しいポイント\n直した\n- ## Issue リンク / Link to Issue\n- <!--\n  Refs #615\n';
+    const result = caller.runFormatCheck(pr, 'pr');
+    expect(result.ok).toBe(false);
+    expect(result.problems.join('\n')).toContain('関連Issue');
+  });
+
   test('ダッシュですぐ続くメールアドレスを見落とさない', () => {
     const r = caller.runPublicCheck('連絡先は user@example.com----');
     expect(r.ok).toBe(false);
