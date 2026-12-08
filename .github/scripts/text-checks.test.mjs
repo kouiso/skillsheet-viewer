@@ -157,6 +157,22 @@ describe('写しの回帰（brain 側で直した判定）', () => {
     expect(caller.runFormatCheck(pr, 'pr')).toEqual({ ok: true, problems: [] });
   });
 
+  test('タブで字下げしたリスト内フェンスの参照は本文に数えない', () => {
+    const pr =
+      '## 概要\n書いた\n\n## 見て欲しいポイント\n- 例\n   \t```md\n\t## Issue リンク / Link to Issue\n\tRefs #615\n\t```\n';
+    const result = caller.runFormatCheck(pr, 'pr');
+    expect(result.ok).toBe(false);
+    expect(result.problems.join('\n')).toContain('関連Issue');
+  });
+
+  test('前のフェンス内の箇条書きを次のフェンスの親にしない', () => {
+    const pr =
+      '## 概要\n書いた\n\n## 見て欲しいポイント\n- 例\n    ```md\n    - inner\n    ```\n    ```md\n   ## Issue リンク / Link to Issue\n   Refs #615\n   ```\n';
+    const result = caller.runFormatCheck(pr, 'pr');
+    expect(result.ok).toBe(false);
+    expect(result.problems.join('\n')).toContain('関連Issue');
+  });
+
   test('ダッシュですぐ続くメールアドレスを見落とさない', () => {
     const r = caller.runPublicCheck('連絡先は user@example.com----');
     expect(r.ok).toBe(false);
