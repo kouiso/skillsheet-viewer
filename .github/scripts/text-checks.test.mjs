@@ -724,6 +724,39 @@ describe('上流の表示内容判定の回帰', () => {
     }
   });
 
+  test('順番の番号では数字入り完全一致の別名を埋めない', () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'text-checks-headings-'));
+    try {
+      const configFile = path.join(dir, 'headings.json');
+      writeFileSync(configFile, JSON.stringify({
+        pr: { aliases: { 変更内容: [{ text: '2 系の動作確認', match: 'exact' }] } },
+      }));
+      const body = '## 概要\n書いた\n\n## 1、2 系の動作確認\n直した\n\n## 関連Issue\nRefs #615\n';
+      expect(caller.runFormatCheck(body, 'pr', { configFile }).problems).toContain('見出し「変更内容」がありません');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('数字入りの必須見出しは別の数字や順番の番号で埋まらない', () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'text-checks-headings-'));
+    try {
+      const configFile = path.join(dir, 'headings.json');
+      writeFileSync(configFile, JSON.stringify({
+        issue: {
+          optional: ['背景', '今どこまで', '次にやること', '誰の判断待ち', '完了条件'],
+          extra_sections: ['2 系の動作確認'],
+        },
+      }));
+      for (const body of ['## 12 系の動作確認\n書いた\n', '## 1、2 系の動作確認\n書いた\n']) {
+        expect(caller.runFormatCheck(body, 'issue', { configFile }).problems).toContain('見出し「2 系の動作確認」がありません');
+      }
+      expect(caller.runFormatCheck('## 2 系の動作確認（実機）\n書いた\n', 'issue', { configFile })).toEqual({ ok: true, problems: [] });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test('引用符なしの href を拾い、別属性の中の href= は拾わない', () => {
     const unquoted =
       '## 概要\n書いた\n## 変更内容\n直した\n## 関連Issue\n<a href=https://github.com/kouiso/skillsheet-viewer/issues/615>関連チケット</a>\n';
