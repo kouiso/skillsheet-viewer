@@ -336,6 +336,25 @@ describe('写しの回帰（brain 側で直した判定）', () => {
     expect(caller.runFormatCheck(pr, 'pr')).toEqual({ ok: true, problems: [] });
   });
 
+  test('複数行コメントを閉じた後の文字を見出しにしない', () => {
+    const pr =
+      '## 概要\n書いた\n## 見て欲しいポイント\n直した\n## Issue リンク / Link to Issue\n<!-- メモ\nとじる --> ## 補足\nRefs #615\n';
+    expect(caller.runFormatCheck(pr, 'pr')).toEqual({ ok: true, problems: [] });
+  });
+
+  test('複数行コメントの中の見出しを見出しにしない', () => {
+    const pr = '## 概要\n書いた\n## 見て欲しいポイント\n直した\n<!--\n## Issue リンク / Link to Issue\n-->\n';
+    const result = caller.runFormatCheck(pr, 'pr');
+    expect(result.ok).toBe(false);
+    expect(result.problems).toContain('見出し「関連Issue」がありません');
+  });
+
+  test('見出し印の空白の後にあるコメントがあっても有効な見出しとして認識する', () => {
+    const pr =
+      '## 概要\n書いた\n## 見て欲しいポイント\n直した\n## <!-- メモ --> Issue リンク / Link to Issue\nRefs #615\n';
+    expect(caller.runFormatCheck(pr, 'pr')).toEqual({ ok: true, problems: [] });
+  });
+
   test('見出し印の後のコメントを消して見出しを作らない', () => {
     const pr =
       '##<!-- メモ --> 概要\n書いた\n## 見て欲しいポイント\n直した\n## Issue リンク / Link to Issue\nRefs #615\n';
