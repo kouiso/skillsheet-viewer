@@ -61,19 +61,28 @@ def strip_html_comments(text):
     end_of_text = len(text)
     while i < end_of_text:
         if at_line_start and not in_comment and code_ticks == 0:
-            fence_match = re.match(r"[^\S\n]{0,3}(`{3,}|~{3,})", text[i:])
+            fence_match = re.match(r"[^\S\n]{0,3}(`{3,}|~{3,})([^\n]*)", text[i:])
             if fence_match:
                 marker = fence_match.group(1)
+                rest = fence_match.group(2)
+                is_fence_line = False
                 if fence is None:
-                    fence = (marker[0], len(marker))
+                    # バッククートの開きフェンスの info string に ` は入らない。
+                    if marker[0] != "`" or "`" not in rest:
+                        fence = (marker[0], len(marker))
+                        is_fence_line = True
                 elif marker[0] == fence[0] and len(marker) >= fence[1]:
-                    fence = None
-                newline = text.find("\n", i)
-                end = end_of_text if newline == -1 else newline + 1
-                out.append(text[i:end])
-                i = end
-                at_line_start = True
-                continue
+                    # 閉じフェンスに説明文字は付かない。付いた行はコードの中身。
+                    if not rest.strip():
+                        fence = None
+                    is_fence_line = True
+                if is_fence_line:
+                    newline = text.find("\n", i)
+                    end = end_of_text if newline == -1 else newline + 1
+                    out.append(text[i:end])
+                    i = end
+                    at_line_start = True
+                    continue
         if fence is not None:
             newline = text.find("\n", i)
             end = end_of_text if newline == -1 else newline + 1
@@ -149,6 +158,37 @@ def strip_html_comments(text):
             line_blank = False
         i += 1
     return "".join(out)
+
+
+def fence_after_line(line, fence):
+    """1行読んだ後のフェンス状態を返す。閉じフェンスに説明文字は付かない。"""
+    fence_match = re.match(r"^\s{0,3}(`{3,}|~{3,})(.*)$", line)
+    if not fence_match:
+        return fence
+    marker, rest = fence_match.group(1), fence_match.group(2)
+    if fence is None:
+        # バッククートの開きフェンスの info string に ` は入らない。
+        if marker[0] == "`" and "`" in rest:
+            return fence
+        return marker
+    if marker[0] == fence[0] and len(marker) >= len(fence) and not rest.strip():
+        return None
+    return fence
+
+
+def strip_fenced_code(text):
+    """フェンスの中身を外す。コード例の `#123` を本文の参照と取り違えないため。"""
+    out = []
+    fence = None
+    for line in text.splitlines():
+        before = fence
+        fence = fence_after_line(line, fence)
+        if before is not None or fence is not None:
+            continue
+        out.append(line)
+    return "\n".join(out)
+
+
 WIDTH = str.maketrans({
     "（": "(", "）": ")", "［": "[", "］": "]", "｛": "{", "｝": "}",
     "？": "?", "！": "!", "：": ":", "；": ";", "　": " ",
@@ -167,11 +207,12 @@ def section_maps(text):
     書く形で、親の欄が空扱いになるのを防ぐため。直接本文には一番内側の欄の行だけを入れ、
     関連Issueの参照が後続の小見出しから混入しないようにする。
     フェンス（``` または ~~~）の中の # 始まりの行はコードなので見出しにしない。
-    同じ名前の見出しが2回出たら中身をつなげる。
+    同じ名前の見出しが2回出たら集約本文はつなげる。直接本文は欄ごとに分け、
+    別々の欄の語を1つの参照へ組み合わせない。
     """
     def merge(title, body, direct):
         out[title] = (out[title] + "\n" + body).strip("\n") if title in out else body
-        direct_out[title] = (direct_out[title] + "\n" + direct).strip("\n") if title in direct_out else direct
+        direct_out.setdefault(title, []).append(direct)
 
     def close(level):
         while open_sections and open_sections[-1][1] >= level:
@@ -186,13 +227,7 @@ def section_maps(text):
     open_sections = []
     fence = None
     for line in text.splitlines():
-        fence_match = re.match(r"^\s{0,3}(`{3,}|~{3,})", line)
-        if fence_match:
-            marker = fence_match.group(1)
-            if fence is None:
-                fence = marker
-            elif marker[0] == fence[0] and len(marker) >= len(fence):
-                fence = None
+        fence = fence_after_line(line, fence)
         m = HEADING.match(line) if fence is None else None
         if m:
             level = len(m.group(1))
@@ -441,8 +476,15 @@ def check(text, kind, config=None):
             problems.append(f"「{label}」が未記入です")
         elif kind == "pr" and label == "関連Issue":
             strict = bool(((cfg or {}).get("pr") or {}).get("require_issue_link_keyword"))
-            ref_body = "\n".join(direct_found.get(t, "") for t in candidate_titles)
-            has_ref = has_linking_issue_ref(ref_body) if strict else has_issue_ref(ref_body)
+            ref_bodies = [
+                strip_fenced_code(direct_body)
+                for title in candidate_titles
+                for direct_body in direct_found.get(title, [])
+            ]
+            has_ref = any(
+                has_linking_issue_ref(ref_body) if strict else has_issue_ref(ref_body)
+                for ref_body in ref_bodies
+            )
             if not has_ref:
                 problems.append("「関連Issue」に #番号 か issue の URL がありません")
     return problems
