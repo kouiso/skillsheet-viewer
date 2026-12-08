@@ -502,6 +502,7 @@ def strip_html_comments(text, pre_lines_out=None):
     in_comment = False
     in_comment_owner = None
     details_depth = 0
+    details_stack = []
     html_block_active = False
     pre_html_block = False
     pre_close_line = False
@@ -674,7 +675,12 @@ def strip_html_comments(text, pre_lines_out=None):
             pre_close_line = True
         details_close = DETAILS_CLOSE_TAG.match(text, i)
         if details_close and backslashes % 2 == 0 and not angle_link_destination(text, i):
-            details_depth = max(0, details_depth - 1)
+            if details_stack:
+                hidden = details_stack.pop()
+                if hidden:
+                    details_depth = max(0, details_depth - 1)
+            else:
+                details_depth = max(0, details_depth - 1)
             tag_text = details_close.group(0)
             out.append("\n" * tag_text.count("\n"))
             i = details_close.end()
@@ -684,8 +690,11 @@ def strip_html_comments(text, pre_lines_out=None):
         details_open_end_pos = details_open_end(text, i)
         if details_open_end_pos is not None and backslashes % 2 == 0 and not angle_link_destination(text, i):
             tag_text = text[i:details_open_end_pos]
-            if not tag_text.rstrip().endswith("/>") and "open" not in html_attributes(tag_text):
-                details_depth += 1
+            if not tag_text.rstrip().endswith("/>"):
+                hidden = "open" not in html_attributes(tag_text)
+                details_stack.append(hidden)
+                if hidden:
+                    details_depth += 1
             out.append("\n" * tag_text.count("\n"))
             i = details_open_end_pos
             at_line_start = False
