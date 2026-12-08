@@ -498,6 +498,53 @@ describe('写しの回帰（brain 側で直した判定）', () => {
     expect(caller.runFormatCheck(body, 'pr')).toEqual({ ok: true, problems: [] });
   });
 
+  test('preを閉じた後のインラインコードのdetailsで後続を隠さない', () => {
+    const body =
+      '## 概要\n書いた\n## 見て欲しいポイント\n直した\n<pre>\nlog\n</pre>\n` <details> `\n## Issue リンク / Link to Issue\nRefs #615\n';
+    expect(caller.runFormatCheck(body, 'pr')).toEqual({ ok: true, problems: [] });
+  });
+
+  test('data-hrefはIssueのリンク先にしない', () => {
+    const body =
+      '## 概要\n書いた\n## 見て欲しいポイント\n直した\n## Issue リンク / Link to Issue\n<a data-href="https://github.com/kouiso/skillsheet-viewer/issues/615" href="https://example.com/">link</a>\n';
+    const result = caller.runFormatCheck(body, 'pr');
+    expect(result.ok).toBe(false);
+    expect(result.problems).toContain('「関連Issue」に #番号 か issue の URL がありません');
+  });
+
+  test('HTMLリンク先だけでは概要を記入済みにしない', () => {
+    const body =
+      '## 概要\n<a href="https://example.com/">N/A</a>\n## 見て欲しいポイント\n直した\n## Issue リンク / Link to Issue\nRefs #615\n';
+    const result = caller.runFormatCheck(body, 'pr');
+    expect(result.ok).toBe(false);
+    expect(result.problems).toContain('「概要」が未記入です');
+  });
+
+  test('summary内のhashでHTMLブロックを終えない', () => {
+    const body =
+      '## 概要\n書いた\n## 見て欲しいポイント\n直した\n<details>\n<summary>abc # def</summary>\n`example\n</details>\n`\n## Issue リンク / Link to Issue\nRefs #615\n';
+    expect(caller.runFormatCheck(body, 'pr')).toEqual({ ok: true, problems: [] });
+  });
+
+  test('details内divの見出し例で閉じタグをコードへ入れない', () => {
+    const body =
+      '## 概要\n書いた\n## 見て欲しいポイント\n直した\n<details>\n<div>\n## 例\n`x\n</div>\n</details>\n`\n## Issue リンク / Link to Issue\nRefs #615\n';
+    expect(caller.runFormatCheck(body, 'pr')).toEqual({ ok: true, problems: [] });
+  });
+
+  test('リスト内見出しの空チェックボックスを字下げコードにしない', () => {
+    const body = '## 概要\n書いた\n- ## 見て欲しいポイント\n    - [ ]\n## Issue リンク / Link to Issue\nRefs #615\n';
+    const result = caller.runFormatCheck(body, 'pr');
+    expect(result.ok).toBe(false);
+    expect(result.problems).toContain('「変更内容」が未記入です');
+  });
+
+  test('同名欄をまたぐ字下げコードの境界を保つ', () => {
+    const body =
+      '## 概要\nN/A\n## 概要\n    N/A\n## 見て欲しいポイント\n直した\n## Issue リンク / Link to Issue\nRefs #615\n';
+    expect(caller.runFormatCheck(body, 'pr')).toEqual({ ok: true, problems: [] });
+  });
+
   test('字下げしたN/Aの出力例を表示本文として扱う', () => {
     const pr = '## 概要\n書いた\n## 見て欲しいポイント\n    N/A  N/A\n## Issue リンク / Link to Issue\nRefs #615\n';
     expect(caller.runFormatCheck(pr, 'pr')).toEqual({ ok: true, problems: [] });

@@ -46,6 +46,9 @@ FENCE_START = re.compile(r"^[^\S\n]*(`{3,}|~{3,})")
 THEMATIC_BREAK = re.compile(r"^[ \t]*(?:(?:\*[ \t]*){3,}|(?:_[ \t]*){3,}|(?:-[ \t]*){3,})$")
 DETAILS_OPEN_TAG = re.compile(r"<details(?=[\s>/])(?:[^<>]*)?>", re.I)
 DETAILS_CLOSE_TAG = re.compile(r"</details\s*>", re.I)
+PRE_CLOSE_TAG = re.compile(r"</pre\s*>", re.I)
+HREF_VALUE_MARK = "\ue000"
+HREF_ATTR = re.compile(r"(?<![A-Za-z0-9_.:-])href\s*=\s*([\"'])(.*?)\1", re.I)
 HTML_TAG_START = re.compile(r"</?[A-Za-z][A-Za-z0-9-]*(?=[\s/>])")
 HTML_TAG = re.compile(
     r"</?[A-Za-z][A-Za-z0-9-]*"
@@ -448,6 +451,8 @@ def strip_html_comments(text):
     in_comment_owner = None
     details_depth = 0
     html_block_active = False
+    pre_html_block = False
+    pre_close_line = False
     code_ticks = 0
     fence = None
     at_line_start = True
@@ -465,6 +470,7 @@ def strip_html_comments(text):
         leading = text[line_start:pos]
         return (
             line_container_starts.get(line_start, 0) == 0
+            and not leading.strip()
             and visual_width(leading) <= 3
             and re.match(r"#{1,6}(?:[ \t]|$)", text[pos:]) is not None
         )
@@ -600,11 +606,16 @@ def strip_html_comments(text):
             i += 4
             at_line_start = False
             continue
-        if html_block_active and top_level_heading_start(i):
+        if html_block_active and not details_depth and top_level_heading_start(i):
             html_block_active = False
         if not html_block_active and html_block_line_start(text, i):
             html_block_active = True
+            pre_html_block = re.match(r"<pre(?=[\s/>])", text[i:], re.I) is not None
+            pre_close_line = False
             code_ticks = 0
+        if pre_html_block and PRE_CLOSE_TAG.match(text, i):
+            # pre は空行では終わらず、閉じタグを含む行の終わりで HTML ブロックが終わる。
+            pre_close_line = True
         details_close = DETAILS_CLOSE_TAG.match(text, i)
         if details_close and backslashes % 2 == 0 and not angle_link_destination(text, i):
             details_depth = max(0, details_depth - 1)
@@ -629,11 +640,9 @@ def strip_html_comments(text):
             tag_text = text[i:tag_end]
             if not details_depth and re.match(r"<br(?=[\s/>])", tag_text, re.I):
                 out.append(" ")
-            href = re.match(r"<a(?=[\s/>])", tag_text, re.I) and re.search(
-                "href\\s*=\\s*([\"'])(.*?)\\1", tag_text, re.I
-            )
+            href = re.match(r"<a(?=[\s/>])", tag_text, re.I) and HREF_ATTR.search(tag_text)
             if href and not details_depth:
-                out.append(" " + href.group(2) + " ")
+                out.append(" " + HREF_VALUE_MARK + href.group(2) + HREF_VALUE_MARK + " ")
             out.append("\n" * tag_text.count("\n"))
             i = tag_end
             at_line_start = False
@@ -663,8 +672,12 @@ def strip_html_comments(text):
             out.append(ch)
         at_line_start = ch == "\n"
         if ch == "\n":
-            if line_blank:
+            if line_blank and not pre_html_block:
                 html_block_active = False
+            if pre_close_line:
+                html_block_active = False
+                pre_html_block = False
+                pre_close_line = False
             line_blank = True
         elif not ch.isspace():
             line_blank = False
@@ -743,7 +756,7 @@ def section_maps(text):
     """
     def merge(title, body, direct_entries):
         direct = "\n".join(line for _, line in direct_entries)
-        out[title] = (out[title] + "\n" + body).strip("\n") if title in out else body
+        out[title] = (out[title] + "\n\n" + body).strip("\n") if title in out else body
         direct_out.setdefault(title, []).append(direct)
         direct_lines_out.setdefault(title, []).append([line_no for line_no, _ in direct_entries])
 
@@ -859,10 +872,13 @@ def is_empty(body):
     rest = []
     _, _, code_lines, _ = scan_list_fences(body)
     for line_no, ln in enumerate(markdown_lines(body)):
-        if line_no in code_lines and ln.strip():
+        stripped = ln.strip()
+        checkbox_artifact = re.fullmatch(r"(?:[-+*]|\d{1,9}[.)])\s+\[\s*[xX]?\]\s*", stripped)
+        if line_no in code_lines and stripped and not checkbox_artifact:
             # 字下げコードの出力例は表示される本文なので、中身が N/A や [x] だけでも空欄にしない。
             return False
-        line = re.sub(r"^\[\s*[xX]?\]\s*", "", ln.strip().lstrip("-*• ")).strip()
+        line = re.sub(HREF_VALUE_MARK + r"[^" + HREF_VALUE_MARK + r"]*" + HREF_VALUE_MARK, "", ln)
+        line = re.sub(r"^\[\s*[xX]?\]\s*", "", line.strip().lstrip("-*• ")).strip()
         rest.extend(part.strip() for part in re.split(r"\s+", line))
     return all(r.lower() in EMPTY_WORDS for r in rest)
 
