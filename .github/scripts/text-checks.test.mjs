@@ -336,6 +336,49 @@ describe('写しの回帰（brain 側で直した判定）', () => {
     expect(caller.runFormatCheck(pr, 'pr')).toEqual({ ok: true, problems: [] });
   });
 
+  test('見出し印の後のコメントを消して見出しを作らない', () => {
+    const pr =
+      '##<!-- メモ --> 概要\n書いた\n## 見て欲しいポイント\n直した\n## Issue リンク / Link to Issue\nRefs #615\n';
+    const result = caller.runFormatCheck(pr, 'pr');
+    expect(result.ok).toBe(false);
+    expect(result.problems).toContain('見出し「概要」がありません');
+  });
+
+  test('番号付きリストの桁が増えても同じ項目の後続見出しを入れ子にしない', () => {
+    for (const [marker, pad] of [
+      ['9.', '   '],
+      ['10.', '    '],
+    ]) {
+      const pr = `## 概要\n書いた\n${marker} ## 見て欲しいポイント\n${pad}## Issue リンク / Link to Issue\n${pad}Refs #615\n`;
+      const result = caller.runFormatCheck(pr, 'pr');
+      expect(result.ok).toBe(false);
+      expect(result.problems).toContain('「変更内容」が未記入です');
+    }
+  });
+
+  test('番号付きリストの空白が広くても同じ項目の後続見出しを入れ子にしない', () => {
+    const pr =
+      '## 概要\n書いた\n10.    ## 見て欲しいポイント\n       ## Issue リンク / Link to Issue\n       Refs #615\n';
+    const result = caller.runFormatCheck(pr, 'pr');
+    expect(result.ok).toBe(false);
+    expect(result.problems).toContain('「変更内容」が未記入です');
+  });
+
+  test('エスケープしたバッククォートで非表示コメントが見えたことにしない', () => {
+    const pr =
+      '## 概要\n\\` escaped\n## 見て欲しいポイント\n<!-- `例` -->\n## Issue リンク / Link to Issue\nRefs #615\n';
+    const result = caller.runFormatCheck(pr, 'pr');
+    expect(result.ok).toBe(false);
+    expect(result.problems).toContain('「変更内容」が未記入です');
+  });
+
+  test('閉じていないバッククォートは見出しをまたがない', () => {
+    const pr = '## 概要\n` code\n## 見て欲しいポイント\n<!-- `例` -->\n## Issue リンク / Link to Issue\nRefs #615\n';
+    const result = caller.runFormatCheck(pr, 'pr');
+    expect(result.ok).toBe(false);
+    expect(result.problems).toContain('「変更内容」が未記入です');
+  });
+
   test('字下げコードのHTMLコメント例は表示される本文として数える', () => {
     const pr =
       '## 概要\n書いた\n\n## 見て欲しいポイント\n- [ ]\n  ### 例\n      <!-- 例 -->\n## Issue リンク / Link to Issue\nRefs #615\n';
