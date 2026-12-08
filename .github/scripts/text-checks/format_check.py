@@ -408,17 +408,19 @@ def angle_link_destination(text, start):
 
 def anchor_has_visible_content(text, start):
     """開始タグの後ろに、読者へ見える文字か画像があるか返す。"""
-    close = re.search(r"</a\s*>", text[start:], re.I)
-    blank = re.search(r"\n[ \t]*\n", text[start:])
-    end = len(text)
+    # コメントを外してから閉じタグを探す。コメント内の </a> は実際の閉じタグではなく、
+    # 閉じていないコメントの中身は読者に見えない。
+    visible_part = re.sub(r"<!--.*?(?:-->|$)", "", text[start:], flags=re.S)
+    close = re.search(r"</a\s*>", visible_part, re.I)
+    blank = re.search(r"\n[ \t]*\n", visible_part)
+    end = len(visible_part)
     if close:
-        end = start + close.start()
+        end = close.start()
     elif blank:
-        end = start + blank.start()
-    inner = text[start:end]
-    without_comments = re.sub(r"<!--.*?-->", "", inner, flags=re.S)
-    without_tags = re.sub(r"</?[A-Za-z][^>]*>", "", without_comments)
-    has_image = re.search(r"<img(?=[\s/>])", without_comments, re.I) is not None
+        end = blank.start()
+    inner = visible_part[:end]
+    without_tags = re.sub(r"</?[A-Za-z][^>]*>", "", inner)
+    has_image = re.search(r"<img(?=[\s/>])", inner, re.I) is not None
     return bool(without_tags.strip() or has_image)
 
 
