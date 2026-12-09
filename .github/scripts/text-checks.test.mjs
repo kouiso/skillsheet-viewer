@@ -23,7 +23,7 @@ const join = (...parts) => parts.join('');
 
 describe('workflow の権限', () => {
   test('issue コメントの upsert に必要な最小限にする', () => {
-    const permissions = WORKFLOW.match(/permissions:\n((?:  [^\n]+\n)+)/);
+    const permissions = WORKFLOW.match(/permissions:\n((?: {2}[^\n]+\n)+)/);
     expect(permissions).not.toBeNull();
     expect(permissions[1]).toMatch(/contents: read/);
     expect(permissions[1]).toMatch(/issues: write/);
