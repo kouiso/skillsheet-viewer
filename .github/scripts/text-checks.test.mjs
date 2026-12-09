@@ -21,6 +21,16 @@ const WORKFLOW = readFileSync(path.join(ROOT, '.github/workflows/text-checks.yml
 const PR_TEMPLATE = readFileSync(path.join(ROOT, '.github/pull_request_template.md'), 'utf8');
 const join = (...parts) => parts.join('');
 
+describe('workflow の権限', () => {
+  test('issue コメントの upsert に必要な最小限にする', () => {
+    const permissions = WORKFLOW.match(/permissions:\n((?:  [^\n]+\n)+)/);
+    expect(permissions).not.toBeNull();
+    expect(permissions[1]).toMatch(/contents: read/);
+    expect(permissions[1]).toMatch(/issues: write/);
+    expect(permissions[1]).not.toMatch(/pull-requests:/);
+  });
+});
+
 function listFiles(dir) {
   return readdirSync(dir).flatMap((name) => {
     const full = path.join(dir, name);
