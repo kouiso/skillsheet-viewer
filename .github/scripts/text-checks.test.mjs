@@ -897,7 +897,8 @@ describe('上流の表示内容判定の回帰', () => {
   });
 
   test('別名の親見出しの下の関連Issue小見出しにある参照を読む', () => {
-    const body = '## 概要\n書いた\n## 変更内容\n直した\n## 3, Issue リンク\n説明\n### 関連Issue（実装）\nRefs #615\n';
+    const body =
+      '## 概要\n書いた\n## 変更内容\n直した\n## 3, Issue リンク\n説明\n### 関連Issue（実装）\nRefs #615\n\n## スクリーンショット\nなし\n';
     expect(caller.runFormatCheck(body, 'pr')).toEqual({ ok: true, problems: [] });
     const unrelated = '## 概要\n書いた\n## 変更内容\n直した\n## 3, Issue リンク\n説明\n### メモ\nRefs #615\n';
     expect(caller.runFormatCheck(unrelated, 'pr').problems).toContain(
