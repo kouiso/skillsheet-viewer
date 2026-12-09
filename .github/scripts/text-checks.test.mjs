@@ -31,6 +31,16 @@ describe('workflow の権限', () => {
   });
 });
 
+describe('workflow の checkout 隔離', () => {
+  test('既定ブランチの検査ファイルだけを資格情報なしで取り出す', () => {
+    expect(WORKFLOW).toMatch(/actions\/checkout@[0-9a-f]{40} # v/);
+    expect(WORKFLOW).toContain('ref: $' + '{{ github.event.repository.default_branch }}');
+    expect(WORKFLOW).toContain('persist-credentials: false');
+    expect(WORKFLOW).not.toContain('github.event.pull_request.head.sha');
+    expect(WORKFLOW).not.toContain('github.event.pull_request.head.ref');
+  });
+});
+
 function listFiles(dir) {
   return readdirSync(dir).flatMap((name) => {
     const full = path.join(dir, name);
