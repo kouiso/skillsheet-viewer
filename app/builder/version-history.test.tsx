@@ -810,8 +810,8 @@ describe('戻す版・比較の選び方・行の表示（#626）', () => {
     expect(screen.getByText('作成 · 版 2')).toBeInTheDocument();
     expect(screen.getByText('削除前の状態 · 版 1')).toBeInTheDocument();
     // 凡例は「版 N 時刻」。既定は 比較元 = 版 2、比較先 = 版 3（現在）。
-    expect(screen.getByText(/^比較元 · 削除 版 2 \d{2}:\d{2}$/)).toBeInTheDocument();
-    expect(screen.getByText(/^比較先 · 追加 版 3 \d{2}:\d{2}（現在）$/)).toBeInTheDocument();
+    expect(await screen.findByText(/^比較元 · 削除 版 2 \d{2}:\d{2}$/)).toBeInTheDocument();
+    expect(await screen.findByText(/^比較先 · 追加 版 3 \d{2}:\d{2}（現在）$/)).toBeInTheDocument();
     // 帯の主ボタンは板どおり時刻だけ（版番号は付けない）。
     expect(screen.getByRole('button', { name: /^変更を見る（\d{2}:\d{2} → 現在）$/ })).toBeInTheDocument();
   });
