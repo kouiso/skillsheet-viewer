@@ -1184,8 +1184,7 @@ test('upstream の HTML と同名小見出しの回帰を写しでも防ぐ', ()
   expect(caller.runFormatCheck(commentedPre, 'pr').problems).toContain('見出し「関連Issue」がありません');
 
   const detailsPreClose =
-    '## 概要\n書いた\n\n## 変更内容\n' +
-    '<details open>\n<pre>\nx\n</pre>\n## 関連Issue\nRefs #999\n</details>\n';
+    '## 概要\n書いた\n\n## 変更内容\n' + '<details open>\n<pre>\nx\n</pre>\n## 関連Issue\nRefs #999\n</details>\n';
   expect(caller.runFormatCheck(detailsPreClose, 'pr').problems).toContain('見出し「関連Issue」がありません');
 
   const listPreFence =
