@@ -1128,3 +1128,41 @@ describe('対象外と知らせる文', () => {
     );
   });
 });
+
+test('upstream の HTML と同名小見出しの回帰を写しでも防ぐ', () => {
+  const summary =
+    '## 概要\n<details>\n<summary>画面の違いを直した</summary>\n詳細\n</details>\n\n' +
+    '## 変更内容\n直した\n\n## 関連Issue\nRefs #615\n';
+  expect(caller.runFormatCheck(summary, 'pr')).toEqual({ ok: true, problems: [] });
+
+  const pre = '## 概要\n書いた\n\n## 変更内容\n<pre>\n```\nexample\n</pre>\n' + '## 関連Issue\nRefs #615\n';
+  expect(caller.runFormatCheck(pre, 'pr')).toEqual({ ok: true, problems: [] });
+
+  const fencedPre = '## 概要\n書いた\n\n## 変更内容\n```html\n<pre>\n```\n' + '## 関連Issue\nRefs #615\n';
+  expect(caller.runFormatCheck(fencedPre, 'pr')).toEqual({ ok: true, problems: [] });
+
+  const nestedClosed =
+    '## 概要\n書いた\n\n## 変更内容\n直した\n\n## 関連Issue\n' +
+    '<details>\n<summary>外</summary>\n<details>\n<summary>Refs #615</summary>\n内側\n</details>\n</details>\n';
+  expect(caller.runFormatCheck(nestedClosed, 'pr').problems).toContain(
+    '「関連Issue」に #番号 か issue の URL がありません',
+  );
+
+  const listPre =
+    '## 概要\n書いた\n\n## 変更内容\n直した\n\n## 関連Issue\n' + '- item\n\n<pre>\ncode\n</pre>\n    Refs #615\n';
+  expect(caller.runFormatCheck(listPre, 'pr').problems).toContain('「関連Issue」に #番号 か issue の URL がありません');
+
+  const valid =
+    '## 概要\n書いた\n\n## 変更内容\n直した\n' +
+    '## 関連Issue\n説明\n### 関連Issue（実装）\nRefs #615\n' +
+    '## 補足\n### 関連Issue（実装）\n関連メモ\n';
+  expect(caller.runFormatCheck(valid, 'pr')).toEqual({ ok: true, problems: [] });
+
+  const outsideOnly =
+    '## 概要\n書いた\n\n## 変更内容\n直した\n' +
+    '## 関連Issue\n説明\n### 関連Issue（実装）\n関連メモ\n' +
+    '## 補足\n### 関連Issue（実装）\nRefs #615\n';
+  expect(caller.runFormatCheck(outsideOnly, 'pr').problems).toContain(
+    '「関連Issue」に #番号 か issue の URL がありません',
+  );
+});
