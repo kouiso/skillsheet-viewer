@@ -597,6 +597,7 @@ def strip_html_comments(text, pre_lines_out=None, html_block_lines_out=None):
     pre_close_line = False
     pre_segments = []
     pre_start = None
+    pre_had_markdown_content = False
     code_ticks = 0
     fence = None
     at_line_start = True
@@ -637,7 +638,10 @@ def strip_html_comments(text, pre_lines_out=None, html_block_lines_out=None):
             pre_started_html_block = False
             pre_close_line = False
             pre_start = None
-        if at_line_start and not in_comment and code_ticks == 0 and not html_block_active and not pre_html_block and i in code_line_starts:
+            pre_had_markdown_content = False
+        markdown_fence_after_html_block = not pre_html_block or not pre_started_html_block
+        # 内側の pre は外側の HTML ブロックが空行で終わると、以降のフェンスは Markdown のコードになる。
+        if at_line_start and not in_comment and code_ticks == 0 and not html_block_active and markdown_fence_after_html_block and i in code_line_starts:
             line_end = text.find("\n", i)
             end = end_of_text if line_end == -1 else line_end + 1
             emit_chunk(text[i:end])
@@ -782,6 +786,7 @@ def strip_html_comments(text, pre_lines_out=None, html_block_lines_out=None):
                 pre_started_html_block = False
                 pre_close_line = False
                 pre_start = None
+                pre_had_markdown_content = False
         if html_block_active and html_block_container > 0 and not details_depth and top_level_heading_start(i):
             html_block_active = False
         if not html_block_active and not pre_html_block and html_block_line_start(text, i):
@@ -792,6 +797,7 @@ def strip_html_comments(text, pre_lines_out=None, html_block_lines_out=None):
             pre_started_html_block = pre_html_block
             if pre_html_block:
                 pre_start = i
+                pre_had_markdown_content = False
             pre_close_line = False
             code_ticks = 0
         elif html_block_active and not pre_html_block and at_line_start:
@@ -808,11 +814,24 @@ def strip_html_comments(text, pre_lines_out=None, html_block_lines_out=None):
                 pre_started_html_block = False
                 pre_start = i
                 pre_close_line = False
+                pre_had_markdown_content = False
+        if pre_html_block and not pre_started_html_block and not html_block_active and at_line_start:
+            line_end = text.find("\n", i)
+            line_end = end_of_text if line_end == -1 else line_end
+            current_line = text[i:line_end]
+            if current_line.strip() and not re.fullmatch(r"\s*</pre\s*>\s*", current_line, re.I):
+                pre_had_markdown_content = True
         pre_close_match = PRE_CLOSE_TAG.match(text, i) if pre_html_block else None
         if pre_close_match:
             # pre は空行では終わらず、閉じタグを含む行の終わりで HTML ブロックが終わる。
             # 内側で開いた details は HTML パーサが pre の閉じタグで implicit に閉じるので、
             # 後ろの本文まで details の中身として隠さない。
+            if not html_block_active and not pre_had_markdown_content and html_block_line_start(text, i):
+                # 外側の HTML ブロックを空行で出た直後の単独行 </pre> では、空行なしで続く
+                # ## が GitHub 上でも見出しにならない。間に Markdown の内容がある時は見出しになる。
+                html_block_lines.add(line_number(i))
+                html_block_active = True
+                html_block_container = line_container_starts.get(text.rfind("\n", 0, i) + 1, 0)
             while details_stack and details_stack[-1][1] == pre_start:
                 hidden, _owner = details_stack.pop()
                 if hidden:
@@ -920,6 +939,7 @@ def strip_html_comments(text, pre_lines_out=None, html_block_lines_out=None):
                 if pre_start is not None:
                     pre_segments.append((pre_start, i))
                     pre_start = None
+                pre_had_markdown_content = False
             line_blank = True
         elif not ch.isspace():
             line_blank = False

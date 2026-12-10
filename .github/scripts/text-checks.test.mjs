@@ -1227,4 +1227,16 @@ test('upstream の HTML と同名小見出しの回帰を写しでも防ぐ', ()
   expect(caller.runFormatCheck(htmlAttributeComment, 'pr').problems).toContain(
     '「関連Issue」に #番号 か issue の URL がありません',
   );
+
+  const commentInPreFence =
+    '## 概要\n書いた\n\n## 変更内容\n直した\n' +
+    '<details>\n<pre>\nx\n\n```\n<!--\n```\n</pre>\n</details>\n\n## 関連Issue\nRefs #615\n';
+  expect(caller.runFormatCheck(commentInPreFence, 'pr')).toEqual({ ok: true, problems: [] });
+
+  const headingInsideClosedPreHtmlBlock =
+    '## 概要\n書いた\n\n## 変更内容\n直した\n' +
+    '<details open>\n<pre>\nx\n\n</pre>\n## 関連Issue\nRefs #615\n</details>\n';
+  expect(caller.runFormatCheck(headingInsideClosedPreHtmlBlock, 'pr').problems).toContain(
+    '見出し「関連Issue」がありません',
+  );
 });
