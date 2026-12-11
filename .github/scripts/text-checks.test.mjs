@@ -1211,6 +1211,12 @@ test('upstream の HTML と同名小見出しの回帰を写しでも防ぐ', ()
     '## 概要\n書いた\n\n## 変更内容\n' + '<details open>\n<pre>\nx\n\ny\n</pre>\n## 関連Issue\nRefs #615\n';
   expect(caller.runFormatCheck(detailsPreBlankOpen, 'pr')).toEqual({ ok: true, problems: [] });
 
+  const fullwidthAfterPreClose =
+    '## 概要\n書いた\n\n## 変更内容\n' + '<details open>\n<pre>\nx\n\n</pre>　\n## 関連Issue\nRefs #615\n</details>\n';
+  expect(caller.runFormatCheck(fullwidthAfterPreClose, 'pr')).toEqual({ ok: true, problems: [] });
+  const asciiAfterPreClose = fullwidthAfterPreClose.replace('</pre>　\n', '</pre> \n');
+  expect(caller.runFormatCheck(asciiAfterPreClose, 'pr').problems).toContain('見出し「関連Issue」がありません');
+
   const listPreFence =
     '## 概要\n書いた\n\n## 変更内容\n直した\n\n## 関連Issue\n' +
     '- 例\n  <pre>\n  abc\n\n  ```html\n  a ``` b\n  </pre>\n\n  Refs #615\n';
