@@ -153,6 +153,7 @@
       "posthog-js>dompurify": ">=3.5.0",
       "image-size": ">=2.0.3",
       "@node-minify/core>glob": "^10.5.0",
+      "exceljs>unzipper": "^0.12.4",
       "ws@7": "^7.5.14",
       "ws@8": "^8.23.0",
       "cross-spawn@7": "7.1.2",
