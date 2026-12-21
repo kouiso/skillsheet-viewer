@@ -166,8 +166,8 @@ pnpm exec tsx --tsconfig tsconfig.render.json render-print-pdf.tsx blocks.json o
 
 ## 本番 DB のブロックを直す
 
-1. 退避する。Neon で `main` から `backup-before-<内容>-<日付>` ブランチを切る。ブランチ数の上限で切れないときは、
-   対象シートの `public.blocks` と `public.skill_sheets` の行を JSON に書き出して残す（戻すときはその JSON を同じ手順で書く）。
+1. 退避する。対象シートの `public.blocks` と `public.skill_sheets` の行を JSON に書き出して残す（戻すときはその JSON を同じ手順で書く）。
+   Neon の枝は控えに使わない（`.agents/skills/neon-branches/SKILL.md` の決まり 2）。
 2. 下の SQL の `apply.sql` が要る値（各ブロックの変更前 `md5(data::text)` と現在の版）を読む。
 
    ```sql
