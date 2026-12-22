@@ -102,7 +102,12 @@ describe('フォーカス時のスクロール補正', () => {
   const rafFlush = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
 
   beforeEach(() => {
+    vi.clearAllMocks();
     setNarrow(false);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
   });
 
   it('フォーカス後の rAF で、対象を nearest へ scrollIntoView する', async () => {

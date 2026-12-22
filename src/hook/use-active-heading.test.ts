@@ -14,7 +14,8 @@ describe('useActiveHeading', () => {
     mockDisconnect = vi.fn();
 
     // IntersectionObserverのモック
-    global.IntersectionObserver = vi.fn().mockImplementation((callback) => {
+    // biome-ignore lint/complexity/useArrowFunction: new されるため arrow function にはできない
+    global.IntersectionObserver = vi.fn().mockImplementation(function (callback) {
       observerCallback = callback;
       return {
         observe: mockObserve,
