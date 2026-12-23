@@ -12,13 +12,24 @@ const AsyncFunction = (async () => {}).constructor;
 
 export const readWorkflow = (name) => readFileSync(path.join(ROOT, '.github/workflows', name), 'utf8');
 
-export const triggerTypes = (yml, event) =>
-  yml.match(new RegExp(`^ {2}${event}:\\n {4}types: \\[([^\\]]*)\\]`, 'm'))?.[1].split(/,\s*/) ?? [];
+export function triggerTypes(yml, event) {
+  const lines = yml.split('\n');
+  const types = lines[lines.indexOf(`  ${event}:`) + 1]?.match(/^ {4}types: \[([^\]]*)\]/);
+  return types?.[1].split(/,\s*/) ?? [];
+}
 
 // `key: |` の下の、より深く字下げした行を取り出す。
 function blockOf(text, key) {
-  const match = text.match(new RegExp(`^( +)${key}: \\|\\n((?:\\1 .*\\n|\\n)*)`, 'm'));
-  return match?.[2].replace(new RegExp(`^${match[1]}  `, 'gm'), '');
+  const lines = text.split('\n');
+  const start = lines.findIndex((line) => line.trimStart() === `${key}: |` && line.startsWith(' '));
+  if (start < 0) return undefined;
+  const indent = lines[start].length - lines[start].trimStart().length;
+  const rest = lines.slice(start + 1);
+  const end = rest.findIndex((line) => line !== '' && !line.startsWith(' '.repeat(indent + 1)));
+  return rest
+    .slice(0, end < 0 ? rest.length : end)
+    .map((line) => line.slice(indent + 2))
+    .join('\n');
 }
 
 export const sparsePaths = (yml) =>
