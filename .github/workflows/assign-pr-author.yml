@@ -1,0 +1,43 @@
+name: Assign PR Author
+
+# PR を作った人を担当者にする（#615）。ボットの PR は対象外。
+# ラベル付けとは別の workflow にする。担当者の付与が失敗しても、ラベル付けを止めないため。
+# 公開リポは pull_request_target が既定で止まるので pull_request で起動する。
+on:
+  pull_request:
+    types: [opened, reopened]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: assign-pr-author-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  assign:
+    name: Assign pull request author
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    steps:
+      - name: Checkout default branch (no PR code)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+          sparse-checkout: |
+            .github/scripts/assign-pr-author.cjs
+          sparse-checkout-cone-mode: false
+      - name: Assign author
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const fs = require('node:fs');
+            // この workflow を足す PR では、既定ブランチにまだスクリプトが無い。
+            if (!fs.existsSync('.github/scripts/assign-pr-author.cjs')) {
+              core.notice('担当者の付与はマージ後から有効になります。');
+              return;
+            }
+            await require('./.github/scripts/assign-pr-author.cjs').run({ github, core, context });
