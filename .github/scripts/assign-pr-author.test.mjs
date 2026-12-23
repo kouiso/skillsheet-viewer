@@ -13,10 +13,16 @@ function setup({
   error,
   action = 'opened',
   assignees = [],
+  current = assignees,
+  getError,
 } = {}) {
   const addAssignees = vi.fn(async () => {
     if (error) throw error;
     return response ?? { data: { assignees: [{ login: user.login }] } };
+  });
+  const get = vi.fn(async () => {
+    if (getError) throw getError;
+    return { data: { assignees: current } };
   });
   const core = { info: vi.fn(), warning: vi.fn(), setFailed: vi.fn() };
   const context = {
@@ -26,7 +32,7 @@ function setup({
       pull_request: { number: 7, user, assignees, head: { repo: headRepo ? { full_name: headRepo } : null } },
     },
   };
-  return { github: { rest: { issues: { addAssignees } } }, core, context, addAssignees };
+  return { github: { rest: { issues: { addAssignees, get } } }, core, context, addAssignees, get };
 }
 
 describe('PR の担当者を作成者にする', () => {
@@ -89,6 +95,19 @@ describe('競合していた PR（push で起動し直す）', () => {
     expect(s.addAssignees).not.toHaveBeenCalled();
   });
 
+  test('push の後、起動までの間に人が付けた担当者が居れば触らない', async () => {
+    const s = setup({ action: 'synchronize', assignees: [], current: [{ login: 'reviewer' }] });
+    await run(s);
+    expect(s.addAssignees).not.toHaveBeenCalled();
+  });
+
+  test('担当者を読めなければ、付けずに警告だけ出す', async () => {
+    const s = setup({ action: 'synchronize', getError: Object.assign(new Error('Server Error'), { status: 500 }) });
+    await expect(run(s)).resolves.toBeUndefined();
+    expect(s.addAssignees).not.toHaveBeenCalled();
+    expect(s.core.warning).toHaveBeenCalledOnce();
+  });
+
   test.each(['opened', 'reopened'])('%s は別の担当者が居ても作成者を足す', async (action) => {
     const s = setup({ action, assignees: [{ login: 'reviewer' }] });
     await run(s);
@@ -109,6 +128,11 @@ describe('workflow の配線', () => {
   // 起動直後の push で opened の実行が取り消されると、手で付けた担当者が居る PR に作成者が足されない。
   test('先に始まった実行を取り消さない', () => {
     expect(yml).toContain('cancel-in-progress: false');
+  });
+
+  // 待機中の実行は同じ group の次の実行に置き換わるので、再オープンと push は group を分ける。
+  test('待機中の再オープンを push の実行に置き換えさせない', () => {
+    expect(yml).toContain('group: assign-pr-author-${{ github.event.pull_request.number }}-${{ github.event.action }}\n');
   });
 
   test('checkout に書いたパスがすべて在る', () => {

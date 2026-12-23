@@ -28,8 +28,13 @@ function planHeadingFix(body, labels) {
   for (const line of lines) {
     const text = line.replace(/\r$/, '');
     if (fence) {
-      const close = text.match(/^( *)(`{3,}|~{3,})[ \t]*$/);
-      if (close?.[2].startsWith(fence.marker) && close[1].length <= fence.indent + 3) fence = null;
+      const indent = text.match(/^ */)[0].length;
+      const close = text.match(/^ *(`{3,}|~{3,})[ \t]*$/)?.[1].startsWith(fence.marker);
+      // 字下げした囲いは、箇条書きの中かどうかで閉じ方と終わる場所が変わり、1行では決められない。
+      if (fence.indent && text.trim() && (indent < fence.indent || (close && indent > 3 && !fence.list))) {
+        return keep('終わりを決められないコード囲いがあります');
+      }
+      if (close && indent <= fence.indent + 3) fence = null;
       fixed.push(line);
       continue;
     }
@@ -38,7 +43,7 @@ function planHeadingFix(body, labels) {
       if (open && !(open[2].startsWith('`') && open[3].includes('`'))) {
         // 字下げだけが深い ``` は、コード例の中身か箇条書きの続きかを1行では決められない。
         if (/^ {4,}$/.test(open[1])) return keep('字下げの深いコード囲いがあります');
-        fence = { marker: open[2], indent: open[1].length };
+        fence = { marker: open[2], indent: open[1].length, list: /\S/.test(open[1]) };
         fixed.push(line);
         continue;
       }
@@ -47,7 +52,13 @@ function planHeadingFix(body, labels) {
       if (/^ {0,3}#{1,2}([ \t]|$)/.test(text)) return keep('書き手の # か ## の見出しがあります');
     }
     fixed.push(comment ? line : line.replace(/^( {0,3})#(#{2,3})(?=[ \t])/, '$1$2'));
-    if (text.includes('<!--') || text.includes('-->')) comment = text.lastIndexOf('<!--') > text.lastIndexOf('-->');
+    const opened = text.lastIndexOf('<!--');
+    // 行の途中の <!-- は、インラインコードの中の文字か本物のコメントかを1行では決められない。
+    if (opened >= 0 && (comment || !/^ {0,3}<!--/.test(text) || opened !== text.indexOf('<!--'))) {
+      return keep('行の途中にコメントの始まりがあります');
+    }
+    if (opened >= 0) comment = true;
+    if (text.includes('-->')) comment = false;
   }
   if (fence || comment) return keep('閉じていないコード囲いかコメントがあります');
 
@@ -69,6 +80,7 @@ async function run({ github, core, context, formDir = FORM_DIR }) {
   }
   const target = { owner: context.repo.owner, repo: context.repo.repo, issue_number: issue.number };
   // payload は作成時点の写し。起動までの間に書き手が直していたら、古い本文で上書きしない。
+  // GitHub の PATCH は条件付きの更新に対応していないので、この確認と更新の間の編集だけは防げない。
   const { data } = await github.rest.issues.get(target);
   if (data.body !== issue.body) {
     core.info('作成後に本文が変わったので、直しません。');
