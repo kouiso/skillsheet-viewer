@@ -7,12 +7,31 @@ import { describe, expect, test } from 'vitest';
 const DIR = path.resolve(import.meta.dirname, '../workflows');
 const read = (name) => readFileSync(path.join(DIR, name), 'utf8');
 const permissionsOf = (yml) => yml.match(/^permissions:\n((?: {2}[^\n]+\n)+)/m)?.[1] ?? '';
+// 配列や文字列の書き方でも同じく止まるので、形を選ばず、コメント以外に名前があれば使っていると数える。
+const usesPrTarget = (yml) => /\bpull_request_target\b/.test(yml.replace(/(^|\s)#.*$/gm, '$1'));
 const AUTOMATION = ['text-checks.yml', 'labeler.yml', 'assign-pr-author.yml', 'fix-issue-headings.yml'];
 
 describe('起動できるトリガー', () => {
   // 公開リポは GitHub の既定の方針で pull_request_target が止まり、job が1つも無い startup_failure になる。
-  test.each(readdirSync(DIR).filter((f) => f.endsWith('.yml')))('%s は pull_request_target を使わない', (name) => {
-    expect(read(name)).not.toMatch(/^\s*pull_request_target\s*:/m);
+  test.each(readdirSync(DIR).filter((f) => /\.ya?ml$/.test(f)))('%s は pull_request_target を使わない', (name) => {
+    expect(usesPrTarget(read(name))).toBe(false);
+  });
+
+  test.each([
+    ['マッピング', 'on:\n  pull_request_target:\n    types: [opened]\n'],
+    ['配列', 'on: [push, pull_request_target]\n'],
+    ['文字列', 'on: pull_request_target\n'],
+    ['並び', 'on:\n  - pull_request_target\n'],
+    ['波括弧', 'on: { pull_request_target: {} }\n'],
+    ['引用符つき', 'on:\n  "pull_request_target":\n'],
+  ])('%s の書き方も見つける', (_name, yml) => {
+    expect(usesPrTarget(yml)).toBe(true);
+  });
+
+  test('コメントに名前があるだけなら数えない', () => {
+    expect(
+      usesPrTarget('# pull_request_target は使わない\non:\n  pull_request: # pull_request_target ではない\n'),
+    ).toBe(false);
   });
 
   test.each(['text-checks.yml', 'labeler.yml', 'assign-pr-author.yml'])('%s は pull_request で起動する', (name) => {
