@@ -45,7 +45,7 @@
 | CI Failure Slack Notify | workflow_run | 新 deploy workflow も監視対象に含める（実装時） |
 | Devin Slack Retry / Trigger | schedule / 外部 | 無関係 |
 | History Capacity Monitor | schedule | 無関係 |
-| PR Labeler | pull_request_target | 無関係 |
+| PR Labeler | pull_request | 無関係 |
 | Merge Quality Gate | pull_request(closed) | 無関係 |
 | PDF Layout Check | schedule / dispatch | 無関係（本番 DB 読み） |
 | Real Data Check (main) / reusable | push:main / workflow_call | 無関係 |
