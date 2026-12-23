@@ -3,9 +3,10 @@ name: Assign PR Author
 # PR を作った人を担当者にする（#615）。ボットの PR は対象外。
 # ラベル付けとは別の workflow にする。担当者の付与が失敗しても、ラベル付けを止めないため。
 # 公開リポは pull_request_target が既定で止まるので pull_request で起動する。
+# 競合のある PR では opened / reopened が起動しないので、解消後の push（synchronize）でも起動する。
 on:
   pull_request:
-    types: [opened, reopened]
+    types: [opened, reopened, synchronize]
 
 permissions:
   contents: read
@@ -13,7 +14,7 @@ permissions:
 
 concurrency:
   group: assign-pr-author-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   assign:
@@ -29,15 +30,26 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             .github/scripts/assign-pr-author.cjs
+            .github/workflows/assign-pr-author.yml
           sparse-checkout-cone-mode: false
+      # この workflow を足す PR では、既定ブランチにどちらもまだ無いので飛ばす。
+      # workflow は在るのにスクリプトが無いのは配線の壊れなので、緑にせず落とす。
+      - name: Detect first-run bootstrap
+        id: bootstrap
+        run: |
+          set -eu
+          if [ -f .github/scripts/assign-pr-author.cjs ]; then
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          elif [ ! -f .github/workflows/assign-pr-author.yml ]; then
+            echo "::notice::担当者の付与はマージ後から有効になります"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::担当者を付ける workflow は既定ブランチにあるのにスクリプトがありません"
+            exit 1
+          fi
       - name: Assign author
+        if: steps.bootstrap.outputs.skip != 'true'
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
-            const fs = require('node:fs');
-            // この workflow を足す PR では、既定ブランチにまだスクリプトが無い。
-            if (!fs.existsSync('.github/scripts/assign-pr-author.cjs')) {
-              core.notice('担当者の付与はマージ後から有効になります。');
-              return;
-            }
             await require('./.github/scripts/assign-pr-author.cjs').run({ github, core, context });

@@ -1,11 +1,19 @@
 import { createRequire } from 'node:module';
 import { describe, expect, test, vi } from 'vitest';
+import { missingSparsePaths, readWorkflow, runWorkflow, sparsePaths, triggerTypes } from './workflow-harness.mjs';
 
 const require = createRequire(import.meta.url);
 const { run } = require('./assign-pr-author.cjs');
 
 const REPO = 'kouiso/skillsheet-viewer';
-function setup({ user = { login: 'someone', type: 'User' }, headRepo = REPO, response, error } = {}) {
+function setup({
+  user = { login: 'someone', type: 'User' },
+  headRepo = REPO,
+  response,
+  error,
+  action = 'opened',
+  assignees = [],
+} = {}) {
   const addAssignees = vi.fn(async () => {
     if (error) throw error;
     return response ?? { data: { assignees: [{ login: user.login }] } };
@@ -13,7 +21,10 @@ function setup({ user = { login: 'someone', type: 'User' }, headRepo = REPO, res
   const core = { info: vi.fn(), warning: vi.fn(), setFailed: vi.fn() };
   const context = {
     repo: { owner: 'kouiso', repo: 'skillsheet-viewer' },
-    payload: { pull_request: { number: 7, user, head: { repo: headRepo ? { full_name: headRepo } : null } } },
+    payload: {
+      action,
+      pull_request: { number: 7, user, assignees, head: { repo: headRepo ? { full_name: headRepo } : null } },
+    },
   };
   return { github: { rest: { issues: { addAssignees } } }, core, context, addAssignees };
 }
@@ -62,5 +73,68 @@ describe('PR の担当者を作成者にする', () => {
     const s = setup({ response: { data: { assignees: [] } } });
     await run(s);
     expect(s.core.warning).toHaveBeenCalledOnce();
+  });
+});
+
+describe('競合していた PR（push で起動し直す）', () => {
+  test('担当者が居なければ作成者を付ける', async () => {
+    const s = setup({ action: 'synchronize' });
+    await run(s);
+    expect(s.addAssignees).toHaveBeenCalledOnce();
+  });
+
+  test('担当者が居る PR は push では触らない', async () => {
+    const s = setup({ action: 'synchronize', assignees: [{ login: 'reviewer' }] });
+    await run(s);
+    expect(s.addAssignees).not.toHaveBeenCalled();
+  });
+
+  test.each(['opened', 'reopened'])('%s は別の担当者が居ても作成者を足す', async (action) => {
+    const s = setup({ action, assignees: [{ login: 'reviewer' }] });
+    await run(s);
+    expect(s.addAssignees).toHaveBeenCalledOnce();
+  });
+});
+
+describe('workflow の配線', () => {
+  const yml = readWorkflow('assign-pr-author.yml');
+  const SCRIPT = '.github/scripts/assign-pr-author.cjs';
+  const WORKFLOW = '.github/workflows/assign-pr-author.yml';
+
+  // 競合中の PR では opened / reopened が起動しないので、synchronize が要る。
+  test('開いた時・開き直した時・push で起動する', () => {
+    expect(triggerTypes(yml, 'pull_request')).toEqual(['opened', 'reopened', 'synchronize']);
+  });
+
+  // 起動直後の push で opened の実行が取り消されると、手で付けた担当者が居る PR に作成者が足されない。
+  test('先に始まった実行を取り消さない', () => {
+    expect(yml).toContain('cancel-in-progress: false');
+  });
+
+  test('checkout に書いたパスがすべて在る', () => {
+    expect(missingSparsePaths(yml)).toEqual([]);
+    expect(sparsePaths(yml)).toContain(SCRIPT);
+  });
+
+  test('取り出したファイルだけで作成者を担当者にする', async () => {
+    const s = setup();
+    await runWorkflow(yml, s);
+    expect(s.addAssignees).toHaveBeenCalledOnce();
+  });
+
+  test('この workflow を足す PR（既定ブランチにどちらも無い）は飛ばす', async () => {
+    const s = setup();
+    const { log } = await runWorkflow(yml, { ...s, omit: [SCRIPT, WORKFLOW] });
+    expect(log).toContain('::notice::');
+    expect(s.addAssignees).not.toHaveBeenCalled();
+  });
+
+  test('workflow は在るのにスクリプトが無ければ赤にする', async () => {
+    const s = setup();
+    await expect(runWorkflow(yml, { ...s, omit: [SCRIPT] })).rejects.toMatchObject({
+      status: 1,
+      stdout: expect.stringContaining('::error::'),
+    });
+    expect(s.addAssignees).not.toHaveBeenCalled();
   });
 });

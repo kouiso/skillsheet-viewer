@@ -12,6 +12,11 @@ async function run({ github, core, context }) {
     core.info('fork の PR には担当者を付けられません。');
     return;
   }
+  // push での起動は、競合中で付けられなかった PR の拾い直し。担当者が居れば人が決めた状態なので足さない。
+  if (context.payload.action === 'synchronize' && pull.assignees?.length) {
+    core.info('担当者が居るので、push では変えません。');
+    return;
+  }
   try {
     const { data } = await github.rest.issues.addAssignees({
       owner,
