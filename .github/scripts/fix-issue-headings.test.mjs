@@ -1,6 +1,7 @@
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { describe, expect, test, vi } from 'vitest';
+import { missingSparsePaths, readWorkflow, runWorkflow } from './workflow-harness.mjs';
 
 const require = createRequire(import.meta.url);
 const { formLabels, planHeadingFix, run } = require('./fix-issue-headings.cjs');
@@ -129,5 +130,29 @@ describe('workflow から呼ぶ処理', () => {
     const s = setup(options);
     await run(s);
     expect(s.update).not.toHaveBeenCalled();
+  });
+});
+
+describe('workflow の配線', () => {
+  const yml = readWorkflow('fix-issue-headings.yml');
+
+  test('checkout に書いたパスがすべて在る', () => {
+    expect(missingSparsePaths(yml)).toEqual([]);
+  });
+
+  // 取り出すファイルだけで動かすので、呼び出しの行や ISSUE_TEMPLATE の取り出しが消えると落ちる。
+  test('取り出したファイルだけで、作成された issue の見出しを直す', async () => {
+    const body = form('直す。');
+    const update = vi.fn(async () => ({}));
+    const get = vi.fn(async () => ({ data: { body } }));
+    await runWorkflow(yml, {
+      github: { rest: { issues: { get, update } } },
+      core: { info: vi.fn() },
+      context: {
+        repo: { owner: 'o', repo: 'r' },
+        payload: { action: 'opened', issue: { number: 3, body, user: { login: 'someone', type: 'User' } } },
+      },
+    });
+    expect(update).toHaveBeenCalledExactlyOnceWith({ owner: 'o', repo: 'r', issue_number: 3, body: fix(body).body });
   });
 });
