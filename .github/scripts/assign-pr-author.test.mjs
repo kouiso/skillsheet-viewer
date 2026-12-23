@@ -132,7 +132,7 @@ describe('workflow の配線', () => {
 
   // 待機中の実行は同じ group の次の実行に置き換わるので、再オープンと push は group を分ける。
   test('待機中の再オープンを push の実行に置き換えさせない', () => {
-    expect(yml).toContain('group: assign-pr-author-${{ github.event.pull_request.number }}-${{ github.event.action }}\n');
+    expect(yml).toMatch(/^ {2}group: .*pull_request\.number \}\}-\$\{\{ github\.event\.action \}\}$/m);
   });
 
   test('checkout に書いたパスがすべて在る', () => {
