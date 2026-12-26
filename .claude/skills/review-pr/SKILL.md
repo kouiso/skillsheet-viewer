@@ -15,7 +15,7 @@ argument-hint: "<PR番号またはURL>"
 下書き（pending review）にせず、人の承認も待たない。
 
 - 投稿は Phase 4 で、確定した review（`event` は `COMMENT` / `REQUEST_CHANGES` / `APPROVE`）として出す。
-- 投稿する名義は、投稿の直前に `gh api user --jq .login` で取った、今ログインしている GitHub アカウントとする。skill には特定の個人の資格情報を書かない。PR 作者は `gh pr view <N> --repo <OWNER/REPO> --json author --jq .author.login` で取る（引数が URL の時は URL をそのまま渡す。`--repo` を付けないと、今いる checkout の同じ番号の PR を読む）。レビュー本文の1行目に `投稿者: <login> / PR 作者: <login>` と書く。どちらかが取れない時は投稿しない。
+- 投稿する名義は、投稿の直前に `gh api user --jq .login` で取った、今ログインしている GitHub アカウントとする。skill には特定の個人の資格情報を書かない。PR 作者は `gh pr view <N> --repo <OWNER/REPO> --json author --jq .author.login` で取る（引数が URL の時は URL をそのまま渡す。`--repo` を付けないと、今いる checkout の同じ番号の PR を読む）。レビュー本文の結論の行の次（Approve の時は1行目。Phase 4b）に `投稿者: <login> / PR 作者: <login>` と書く。どちらかが取れない時は投稿しない。
 - 投稿者と PR 作者が同じ時は `APPROVE` と `REQUEST_CHANGES` を使わず `COMMENT` にする。判定（must の件数とマージ可否）は本文の先頭に書く。自分の PR を自分で承認する経路を作らないため。
 - `APPROVE` は、`[MUST] = 0` と `[SHOULD] = 0` と cross-review の未解決 `W = 0` が全部そろい、投稿者と PR 作者が別の時だけ。本文には、照合した head SHA・読んだ範囲・確かめた事を書く。画像だけの `APPROVE` は出さない（Phase 4b）。
 - 自動の `APPROVE` はブランチ保護の承認数を満たし得る。人の目の代わりではないので、`APPROVE` の本文に「AI の判定。人の承認ではない」と1行書く。
