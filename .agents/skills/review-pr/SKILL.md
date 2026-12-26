@@ -1512,7 +1512,7 @@ head が動いてやり直す時は、取り直した新しい `headRefOid` を�
 **Step 1 — Return the review text.** Step build-v のコードブロックを返事に書く。投稿する文面と同じ物を書く。
 
 **Step 2 — Post.**
-- New threads: one `POST /repos/<O>/<R>/pulls/<N>/reviews` with `body`（Step build-v で決めた物だけ）and `comments[]` (path / line / side / body。複数行は start_line / start_side も). `event` は MUST か SHOULD があれば `REQUEST_CHANGES`、無ければ `COMMENT`。投稿者と PR 作者が同じ時、または `REQUEST_CHANGES` が使えない時は `COMMENT`（「## 投稿」の節）。pending にしない。
+- New threads: one `POST /repos/<O>/<R>/pulls/<N>/reviews` with `commit_id`（Step 0 で照合した head の SHA）, `body`（Step build-v で決めた物だけ）and `comments[]` (path / line / side / body。複数行は start_line / start_side も). `event` は MUST か SHOULD があれば `REQUEST_CHANGES`、無ければ `COMMENT`。投稿者と PR 作者が同じ時、または `REQUEST_CHANGES` が使えない時は `COMMENT`（「## 投稿」の節）。pending にしない。
 - 判定に数える must・should が、付ける行が無く本文だけに書く新しい指摘・重複で drop した分・残置した分・自分のスレッドへの返信にした分・bot のスレッドへの返信に回した分・前の review の本文だけに書いてある、行が無い分（ほかの人や bot が書いた分も。2e）だけで、新しいスレッドが 0 件の時も、review は出す（`comments[]` は空、`event` は上と同じ規則）。既存スレッドがある分は、新しいスレッドの有無に関わらず、1件以上あれば本文に `must N 件・should N 件（既存スレッドと重複: <thread URL>）` と書く。前の review の本文だけに書いてある、行が無い分はこの N に入れず、2e の1行（題と前の review の URL）で書く。返信の endpoint は review を作らないので、返信だけでは判定が残らない。何も投稿せずに終えると、判定が PR に残らない。
 - Reply to an existing bot thread (from Phase 3b.5): REST `POST /repos/<O>/<R>/pulls/<N>/comments/<COMMENT_ID>/replies` with `@<author>` mention.
 
@@ -1543,7 +1543,7 @@ head が動いてやり直す時は、取り直した新しい `headRefOid` を�
    別の issue に書き、Approve の本文には書かない。
    例外は、付ける行が無い SUGGEST 以下の指摘と、Phase 3c で本文に書くと決めた1行だけ。画像の下に1件2行までで足す（Step build-h）。2e の見落としがある時は「見落とし N件」の1行も足す。根拠の行にあるインラインと本文の件数は、0 件でも書く。
    Devin の PR の時は、本文の先頭に `@devin` の行も書く。
-3. **Report and post**: 投稿前に build-v と同じ項目（PR 名・照合した head SHA・マージ可否・読んだ範囲・must / should / 未解決の異議の件数）をチャットへ返す。続けて Phase 4a の Step 0（head の SHA 確認）を行い、head が動いていたら Approve を出さず Phase 2 からやり直し、新しく読んだ head の SHA を以後の基準にする。そのうえで `POST /repos/<O>/<R>/pulls/<N>/reviews` with `event: APPROVE`, `commit_id: <Phase 1 で読んだ head の SHA>` and `body: <approve_body>`（`commit_id` を省くと GitHub は最新の commit に付けるため、読んでいない commit への承認になり得る）. SUGGEST 以下の指摘が残っていれば、同じ呼び出しの `comments[]` に載せる。投稿者と PR 作者が同じ時、または `APPROVE` が使えない時は `COMMENT`。この時は、手順2の `投稿者:` の行の前に結論の行（`must 0 件・should 0 件。マージ可否: はい`、残りがあれば `いいえ（何が残るか）`）を足す。
+3. **Report and post**: 投稿前に build-v と同じ項目（PR 名・照合した head SHA・マージ可否・読んだ範囲・must / should / 未解決の異議の件数）をチャットへ返す。続けて Phase 4a の Step 0（head の SHA 確認）を行い、head が動いていたら Approve を出さず Phase 2 からやり直し、新しく読んだ head の SHA を以後の基準にする。そのうえで `POST /repos/<O>/<R>/pulls/<N>/reviews` with `event: APPROVE`, `commit_id: <Step 0 で照合した head の SHA>` and `body: <approve_body>`（`commit_id` を省くと GitHub は最新の commit に付けるため、読んでいない commit への承認になり得る）. SUGGEST 以下の指摘が残っていれば、同じ呼び出しの `comments[]` に載せる。投稿者と PR 作者が同じ時、または `APPROVE` が使えない時は `COMMENT`。この時は、手順2の `投稿者:` の行の前に結論の行（`must 0 件・should 0 件。マージ可否: はい`、残りがあれば `いいえ（何が残るか）`）を足す。
 4. **Confirm**: 4a-post の Post-post verification を同じように行い、report the PR URL and re-display the body verbatim.
 
 **Prohibited in 4b**:
