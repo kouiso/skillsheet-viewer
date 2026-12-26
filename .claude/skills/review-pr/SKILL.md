@@ -31,7 +31,7 @@ argument-hint: "<PR番号またはURL>"
 - **公開リポジトリの Devin Review**:
   - 対象: 公開かどうかは `gh repo view <owner/repo> --json visibility --jq .visibility` が `PUBLIC` かで決める。公開なら全 PR で Devin Review（devin-ai-integration の bot）を使う。
   - 起動: Devin Review は PR 作成時に自動で走るとは限らない。今の head（`headRefOid`）にレビューが無ければ、PR の作成者か投稿できるレビュー担当が、この skill の外で別の操作として `/devin review` とコメントして起動する。コメントが使えない時は Devin API の pr-reviews へ PR の URL を POST する。この skill を実行している間は、起動のコメントと起動の API 呼び出しはしない。jobs や reviewThreads を読む GET・GraphQL query は行う。
-  - 書く1行: 今の head で Devin Review が未実施か実行中なら「Devin Review: 今の head <sha> では未実施（または実行中）」と書いて続ける。レビュー本文の1行目に書く。完了済みなら書かない。
+  - 書く1行: 今の head で Devin Review が未実施か実行中なら「Devin Review: 今の head <sha> では未実施（または実行中）」と書いて続ける。レビュー本文の `投稿者:` の行の後に書く（`@devin` の行がある時はその次）。完了済みなら書かない。
   - マージの条件: 公開リポジトリの PR は、今の head（`headRefOid`）で Devin Review が完了していて、Devin Review と CodeRabbit の指摘（bug・analysis・needs_investigation を含む）が全部直っているか、直さない理由を返信して resolve されていることを、マージの条件にする。Devin Review が今の head で未実施・実行中の時はマージしない。CodeRabbit が出ている PR は、その指摘も同じく解決する。
   - 位置づけ: レビュー担当は2つの bot の指摘を入力として読み、判断は自分で書く。2つの bot のレビューだけでは、担当のレビューの代わりにならない。ただし、今の head で Devin Review が完了し、指摘が全部解決していることは、上のとおりマージの必須条件になる（kouiso 2026-11-30「公開リポジトリはDevinReviewをガンガン使ってください」「PublicPRはDevinレビューに全て合格するのを必須要件とします。（無料なので）Coderabbitが出ている場合はcoderabbitの指摘も解決が必要です」）。
 
