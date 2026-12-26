@@ -90,7 +90,7 @@ User provides a PR number or URL and requests a review. The review is posted as-
 - **One PR gets one round of findings.** A finding surfaced in round 2 that was already findable in
   round 1 is a miss, not a bonus. Each extra round costs the reviewee a full fix-push-rereview
   cycle, so the count of rounds is the metric, not the count of findings. Enforcement is the
-  round-2 audit in Phase 2e — run it before any post on a PR kouiso has already reviewed.
+  round-2 audit in Phase 2e — run it before any post on a PR the posting account has already reviewed.
 - Suggestion blocks are verified against actual file content BEFORE posting.
 - 投稿する文は返事の `投稿する文面`と一字も変えない。返事のコードブロック全体を `body` に貼らない（分け方は Step build-v）。
 - Catalog tag assignment is AI-mechanical — kouiso does not arbitrate `[MUST]` vs `[SHOULD]` vs `[SUGGEST]` classification.
@@ -999,7 +999,7 @@ Fallback: Codex unavailable (binary absent / auth failure / 429 / cap reached / 
 
 **Detection heuristic (necessary, not sufficient)**: Phase 3d summary contains neither a `Cross-review @<sha>` line nor a `Cross-review unavailable:` line = violation. (The line does not prove the review was genuine — the parsed verdict blocks are the real evidence; keep them in session context.)
 
-#### 2e — Round-2 miss audit (mandatory when kouiso already reviewed this PR)
+#### 2e — Round-2 miss audit (mandatory when the posting account already reviewed this PR)
 
 Trigger: `gh pr view --json reviews` shows a submitted review authored by the posting account（投稿の直前に使う `gh api user` の login）, at an earlier head or the same head.
 返信だけの review（`body` が空で、コメントが全部 `in_reply_to_id` を持つ物）と、作者が実装の説明を付けただけの review は数えない。投稿者と PR 作者が同じでも、`body` に結論の行がある review は数える。
@@ -1007,7 +1007,7 @@ This is round N≥2. Every finding you are about to raise gets one of two labels
 
 | label | test | consequence |
 |---|---|---|
-| `new-code` | the lines it points at were added or changed since the head kouiso reviewed | normal finding |
+| `new-code` | the lines it points at were added or changed since the head the posting account reviewed | normal finding |
 | `round-1-miss` | those lines were already present at the earlier head | a miss, not a discovery |
 
 Get the earlier head from the review's `commit_id`, then `git diff <old-head>..<new-head> -- <path>`.
@@ -1020,7 +1020,7 @@ posting immediately just repeats the drip that made round 2 necessary.
 State the split in the Phase 3d hand-off: `round: N / new-code M件 / round-1-miss K件`. When K ≥ 1,
 say in the first line that the previous round missed them. Do not present a drip as thoroughness.
 前の回に自分が投稿した指摘と、ほかの人や bot がもう書いた指摘は見落としではない。この2つのラベルを付けず、Phase 3b.5・3c・3e の扱いに従う（まだ直っていない MUST・SHOULD は 3e の件数に残す）。前の回に自分が本文だけで出した指摘のうち、今の head でまだ直っておらず、差分の行に付けられるのに行のスレッドが無い物は、重さを問わずインラインで付け直し、今回新しく出す指摘に数える。
-round-1-miss で投稿するのは MUST だけにし、review の `body` に「見落とし N件」（投稿する MUST の数）と書く。MUST でない物は返事にだけ書き、Phase 3e の件数にも本文の件数にも数えない。
+round-1-miss も重さを問わず、今回の1つの review の `comments[]` にインラインで入れ、Phase 3e の件数にも数える。review の `body` に「見落とし N件」（round-1-miss の合計）と書く。
 この2つのラベルは差分の行への指摘だけに付ける。行が無い指摘（PR の本文・タイトル・紐づけ・証跡など）は今の状態への指摘なので、いつ気付いても投稿し、Phase 3e の件数にも本文の件数にも入れる。
 
 ### Phase 3: Classification, Filtering, Summary
@@ -1512,7 +1512,7 @@ head が動いてやり直す時は、取り直した新しい `headRefOid` を�
 
 **Step 3 — Report.** `投稿済み: [<TAG>] <1 行 title> — <thread URL>` を1件ずつ。最後に件数と `投稿済み一覧:` の番号付き本文。
 
-**Post-post verification**: 投稿した review を id で読み戻し、`state` が `PENDING` でない事と、「今回新しく出す指摘の件数 = インラインの件数（`GET /pulls/<N>/reviews/<REVIEW_ID>/comments?per_page=100`）+ `body` だけの件数」になる事を確かめる。1つの指摘を複数の行に付けた時は行の数で数え、既存スレッドへの返信と前の回から残る指摘は数えない。足りない分は1つの review にまとめて `event: COMMENT` で出し直す（最初の判定は残る）。出し直した時は、両方の review の件数を足して比べる。`PENDING` なら `POST /pulls/<N>/reviews/<REVIEW_ID>/events` に `event` を渡して submit する。
+**Post-post verification**: 投稿した review を id で読み戻し、`state` が `PENDING` でない事と、「今回新しく出す指摘の件数 = インラインの件数（`GET /pulls/<N>/reviews/<REVIEW_ID>/comments?per_page=100`）+ `body` だけの件数」になる事を確かめる。1つの指摘を別々のコメントで付けた時はコメントの数で数え（行の範囲に付けた1件は1件）、既存スレッドへの返信と前の回から残る指摘は数えない。足りない分は1つの review にまとめて `event: COMMENT` で出し直す（最初の判定は残る）。出し直した時は、両方の review の件数を足して比べる。`PENDING` なら `POST /pulls/<N>/reviews/<REVIEW_ID>/events` に `event` を渡して submit する。
 
 #### Phase 4b — Approve sub-flow (when Phase 3e takes the Approve branch)
 
@@ -1534,7 +1534,7 @@ head が動いてやり直す時は、取り直した新しい `headRefOid` を�
    公開リポジトリで Devin Review か CodeRabbit の未解決スレッドが残る時は、「未解決 N 件。解決するまでマージしない。」の1行も足す（件数は投稿の直前に取り直す）。
    根拠の2行を省いた、画像だけの Approve は出さない。直してほしい事は inline comment か
    別の issue に書き、Approve の本文には書かない。
-   例外は、付ける行が無い SUGGEST 以下の指摘だけ。画像の下に1件2行までで足す（Step build-h）。
+   例外は、付ける行が無い SUGGEST 以下の指摘だけ。画像の下に1件2行までで足す（Step build-h）。2e の見落としがある時は「見落とし N件」の1行も足す。
    Devin の PR の時は、本文の先頭に `@devin` の行も書く。
 3. **Report and post**: 投稿前に build-v と同じ項目（PR 名・照合した head SHA・マージ可否・読んだ範囲・must / should / 未解決の異議の件数）をチャットへ返す。続けて Phase 4a の Step 0（head の SHA 確認）を行い、head が動いていたら Approve を出さず Phase 2 からやり直し、新しく読んだ head の SHA を以後の基準にする。そのうえで `POST /repos/<O>/<R>/pulls/<N>/reviews` with `event: APPROVE`, `commit_id: <Phase 1 で読んだ head の SHA>` and `body: <approve_body>`（`commit_id` を省くと GitHub は最新の commit に付けるため、読んでいない commit への承認になり得る）. SUGGEST 以下の指摘が残っていれば、同じ呼び出しの `comments[]` に載せる。投稿者と PR 作者が同じ時、または `APPROVE` が使えない時は `COMMENT`。
 4. **Confirm**: 4a-post の Post-post verification を同じように行い、report the PR URL and re-display the body verbatim.
