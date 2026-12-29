@@ -1216,11 +1216,13 @@ describe('BuilderClient', () => {
     ];
     render(<BuilderClient initialBlocks={profileBlock} initialTitle="t" {...defaultProps} />);
     await user.click(screen.getByRole('button', { name: '項目を追加' }));
-    await user.type(screen.getByLabelText('項目名'), '__proto__');
-    await user.type(screen.getByPlaceholderText('値'), 'テスト値');
-    await user.click(screen.getByRole('button', { name: /保存/ }));
+    // 自動保存の 600ms デバウンスに結果を依存させない。ここで確かめるのは特殊なラベルの
+    // 保存内容だけなので、実時間のタイピング待ちを挟まず同期イベントで入力する
+    fireEvent.change(screen.getByLabelText('項目名'), { target: { value: '__proto__' } });
+    fireEvent.change(screen.getByPlaceholderText('値'), { target: { value: 'テスト値' } });
+    fireEvent.click(screen.getByRole('button', { name: /保存/ }));
 
-    expect(mockSave).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(mockSave).toHaveBeenCalledTimes(1));
     const profileData = mockSave.mock.calls[0][0].blocks[0].data;
     expect(Object.hasOwn(profileData.meta, '__proto__')).toBe(true);
     expect(Object.getOwnPropertyDescriptor(profileData.meta, '__proto__')?.value).toBe('テスト値');
