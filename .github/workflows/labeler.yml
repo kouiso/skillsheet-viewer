@@ -1,7 +1,8 @@
 name: PR Labeler
 
+# 公開リポは pull_request_target が既定で止まるので pull_request で起動する。
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, reopened, synchronize, ready_for_review, edited]
 
 # addLabels（PRへのラベル付与）は issues:write に加えて pull-requests:write も必須。
@@ -20,7 +21,8 @@ jobs:
     name: Label pull request
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    if: github.event.pull_request.draft == false
+    # fork の pull_request は token が読み取り専用でラベルを付けられない。
+    if: github.event.pull_request.draft == false && github.event.pull_request.head.repo.full_name == github.repository
     steps:
       - name: Add labels from branch and changed files
         uses: actions/github-script@373c709c69115d41ff229c7e5df9f8788daa9553 # v9

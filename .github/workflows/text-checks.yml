@@ -5,20 +5,25 @@ name: Text Checks
 # .github/text-checks.source.json）。呼び出しと知らせる文は .github/scripts/text-checks-caller.cjs、設定は .github/text-checks.config.json。
 # 本文の自動編集・自動削除はしない。目印つきのコメントを検査の種類ごとに1つ作り、直れば同じコメントを更新する。
 # 公開内容チェックは起こしたのが誰でも必ず動く。ボットを飛ばすのは書き方チェックと、注意だけの通知を新しく作るかの判断だけ。
-# pull_request_target でも PR 側のコードは取り出さない（checkout は既定ブランチのまま）。
+# 公開リポは pull_request_target が既定で止まる（job の無い startup_failure）ので pull_request で起動する。
+# PR 側のコードは取り出さない（checkout は既定ブランチのまま）。fork の PR は secret と書き込み権限が無いので、
+# 追加の禁止語なしで検査し、知らせる物がある時は規則名と行番号を警告に残して赤にする。
+# 結果は PR の先頭コミットに付くので、push（synchronize）でも検査し直す。競合中の PR では起動しない。
 on:
   issues:
     types: [opened, edited, reopened, labeled, unlabeled]
-  pull_request_target:
-    types: [opened, edited, reopened, ready_for_review, converted_to_draft]
+  pull_request:
+    types: [opened, edited, reopened, synchronize, ready_for_review, converted_to_draft]
   issue_comment:
     types: [created, edited]
   pull_request_review_comment:
     types: [created, edited]
 
+# PR へのコメントは issues: write だけだと 403 になるので、pull-requests: write も付ける。
 permissions:
   contents: read
   issues: write
+  pull-requests: write
 
 concurrency:
   # 件名だけの編集は別の group に分ける。同じ group だと、本文の検査が走っている最中の件名編集に取り消される。

@@ -27,7 +27,7 @@ describe('workflow の権限', () => {
     expect(permissions).not.toBeNull();
     expect(permissions[1]).toMatch(/contents: read/);
     expect(permissions[1]).toMatch(/issues: write/);
-    expect(permissions[1]).not.toMatch(/pull-requests:/);
+    expect(permissions[1]).toMatch(/pull-requests: write/);
   });
 });
 

@@ -1,0 +1,37 @@
+name: Fix Issue Headings
+
+# issue フォームで作ると本文の見出しが1段深くなるので、作成直後に ###→##・####→### へ戻す（#615）。
+# 作成時だけ起動する。GITHUB_TOKEN での編集は次の workflow を起こさないので、繰り返さない。
+# 本文は式で埋め込まず context.payload で受け取る。
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: fix-issue-headings-${{ github.event.issue.number }}
+  cancel-in-progress: false
+
+jobs:
+  fix:
+    name: Normalize issue headings
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout default branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+          sparse-checkout: |
+            .github/scripts/fix-issue-headings.cjs
+            .github/ISSUE_TEMPLATE/
+          sparse-checkout-cone-mode: false
+      - name: Fix headings
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            await require('./.github/scripts/fix-issue-headings.cjs').run({ github, core, context });
