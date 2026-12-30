@@ -24,9 +24,14 @@ function planHeadingFix(body, labels) {
 
   let fence = null;
   let comment = false;
+  let html = false;
+  let previous = '';
   const fixed = [];
   for (const line of lines) {
     const text = line.replace(/\r$/, '');
+    const paragraph = previous.trim() !== '';
+    previous = text;
+    if (!text.trim()) html = false;
     if (fence) {
       const indent = text.match(/^ */)[0].length;
       const close = text.match(/^ *(`{3,}|~{3,})[ \t]*$/)?.[1].startsWith(fence.marker);
@@ -39,10 +44,18 @@ function planHeadingFix(body, labels) {
       continue;
     }
     if (!comment) {
+      // HTML のブロックは空行まで Markdown として読まれない。中の ### や ``` を見出しや囲いと取り違えない。
+      if (/^ {0,3}<\/?[A-Za-z][A-Za-z0-9-]*(?=[\s/>]|$)/.test(text)) html = true;
+      if (html && /^ *(?:(?:[-*+]|\d{1,9}[.)]) +)?(?:#{3,4}[ \t]|`{3,}|~{3,})/.test(text)) {
+        return keep('HTML の中かもしれない見出しかコード囲いがあります');
+      }
       const open = text.match(/^( *(?:(?:[-*+]|\d{1,9}[.)]) +)?)(`{3,}|~{3,})(.*)$/);
       if (open && !(open[2].startsWith('`') && open[3].includes('`'))) {
         // 字下げだけが深い ``` は、コード例の中身か箇条書きの続きかを1行では決められない。
         if (/^ {4,}$/.test(open[1])) return keep('字下げの深いコード囲いがあります');
+        // 1 以外の番号は段落を切れないので、直前に文があると、箇条書きか段落の続きかを決められない。
+        const number = open[1].match(/\d+/)?.[0];
+        if (number && Number(number) !== 1 && paragraph) return keep('箇条書きか分からないコード囲いがあります');
         fence = { marker: open[2], indent: open[1].length, list: /\S/.test(open[1]) };
         fixed.push(line);
         continue;

@@ -101,6 +101,40 @@ describe('フォームの見出し', () => {
     untouched(body);
   });
 
+  test('段落の続きの番号付き行は、コード囲いの始まりと決めない', () => {
+    untouched(lines('### 親PBI', '', '説明', '2. ```', '   ## 自分の章', '   ```', '### タスク概要'));
+  });
+
+  test('空行の後の番号付きのコード囲いは、中を残して外を直す', () => {
+    const body = lines('### 親PBI', '', '説明', '', '2. ```', '   ### 例', '   ```', '', '### タスク概要');
+    expect(fix(body).body).toBe(
+      lines('## 親PBI', '', '説明', '', '2. ```', '   ### 例', '   ```', '', '## タスク概要'),
+    );
+  });
+
+  test('HTML のブロックの中の ### は書き換えない', () => {
+    untouched(lines('### 親PBI', '', '<div>', '### literal', '</div>'));
+    untouched(lines('### 親PBI', '', '<details>', '```', '', '### 例', '```'));
+  });
+
+  test('HTML の後に空行があれば、続きの見出しは直す', () => {
+    const body = lines(
+      '### 親PBI',
+      '',
+      '<details>',
+      '<summary>a</summary>',
+      '',
+      '### 中',
+      '',
+      '</details>',
+      '',
+      '### タスク概要',
+    );
+    expect(fix(body).body).toBe(
+      lines('## 親PBI', '', '<details>', '<summary>a</summary>', '', '## 中', '', '</details>', '', '## タスク概要'),
+    );
+  });
+
   test('本文が null でも落ちない', () => {
     expect(fix(null).changed).toBe(false);
   });
