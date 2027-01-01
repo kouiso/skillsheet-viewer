@@ -32,11 +32,12 @@ description: 作りが終わった head で、自分の PR を直す所が無く
 
 ## 流れ
 
-1. 見る人が差分の報告を出す。指摘は「直す」と「直さない（理由つき）」に分ける。2回目からは、前回の指摘・返信・直しと、前に見た head から今の head までの全差分を見る。
-2. 見る人が報告を PR に投稿し、返ってきた URL で投稿の種類と対象の commit を確かめる。判定は、本文を次の2行にした Comment レビューで残す（自分の名義の PR には Approve が付かない）。1行目は `判定: 直す N件（head: <見た head の SHA 40桁>・base: <入れ先のブランチ名> <見た時の入れ先の SHA 40桁>）`、2行目は `must N件・反証: 済み`。反証（別の agent が結論を崩しにかかる確かめ）をしていなければ、判定を投稿しない。レビューの手順が本文の形を決めている時は、この2行だけの1件を別に投稿する。投稿の返り値の `user.login` が見る人の名義なので、PR 本文に `見る人の名義: <login>` の1行を書く（あれば書き換える）。判定の後に、同じ名義で本文つきのレビューを出したら、判定を出し直す。
-3. 「直す」が1件以上なら、直す人が直して検査し、その回の分を1回だけ push する。スレッドごとに「直した（SHA）」か「反論（根拠）」を返す。
-4. 見る人がもう一度見て、認めた物と、理由を返した「直さない」のスレッドを resolve する。人が書いた指摘は、その人が同意した後だけ resolve する。見直したら、今の head に2の判定を投稿し直す。
-5. 「直す」が0件で「判断が必要」が残っていなければ、最後の head で手元の検査を全部流し、結果を PR に書き、下の「Ready とマージの前の確かめ」を通して Ready にする。
+1. 見る人が、見始めた時の head の SHA と、入れ先のブランチ名と SHA を控え、差分の報告を出す。指摘は「直す」と「直さない（理由つき）」に分ける。2回目からは、前回の指摘・返信・直しと、前に見た head から今の head までの全差分を見る。
+2. 見る人が報告を PR に投稿し、返ってきた URL で投稿の種類と対象の commit を確かめる。判定は、本文を次の2行にした Comment レビューで残す（自分の名義の PR には Approve が付かない）。1行目は `判定: 直す N件（head: <見た head の SHA 40桁>・base: <入れ先のブランチ名> <見始めた時の入れ先の SHA 40桁>）`、2行目は `must N件・反証: 済み`。投稿の直前に head と入れ先を控えた物と比べ、head が動いた時、入れ先が別のブランチに替わった時、控えた SHA が入れ先の履歴から消えた時は見直す。反証（別の agent が結論を崩しにかかる確かめ）をしていなければ、判定を投稿しない。レビューの手順が本文の形を決めている時は、この2行だけの1件を別に投稿する。投稿の返り値の `user.login` が見る人の名義なので、PR 本文に `見る人の名義: <login>` の1行を書く（あれば書き換える）。判定の後に、同じ名義で本文つきのレビューを出したら、判定を出し直す。
+3. must は必ず PR のレビューのスレッドに付ける。行を指せない must は、一番関わりの深い変更ファイルに、ファイル単位のスレッド（`POST /repos/{owner}/{repo}/pulls/<番号>/comments` に `subject_type=file`・`path`・`commit_id`・`body`）で付ける。レビューの本文や会話欄だけに must を書かない。既にそこだけに書かれた must は、スレッドに付け直す。
+4. 「直す」が1件以上なら、直す人が直して検査し、その回の分を1回だけ push する。スレッドごとに「直した（SHA）」か「反論（根拠）」を返す。
+5. 見る人がもう一度見て、認めた物と、理由を返した「直さない」のスレッドを resolve する。resolve するのは、直した commit の SHA か、直さない理由を返信してから。人が書いた指摘は、その人が同意した後だけ resolve する。見直したら、今の head に2の判定を投稿し直す。
+6. 「直す」が0件で「判断が必要」が残っていなければ、最後の head で手元の検査を全部流し、結果を PR に書き、下の「Ready とマージの前の確かめ」を通して Ready にする。
 
 - 前回「直さない」とした物や好みの指摘を、新しい事実なしに「直す」へ上げない。
 - 同じ指摘で2往復して割れたら、別の agent を1つ立て、根拠で決めさせる。
@@ -46,50 +47,50 @@ description: 作りが終わった head で、自分の PR を直す所が無く
 
 Ready にする直前と、マージする直前の両方で、次の3つがそろう事を確かめる。
 
-1. 次の命令の出力が `true`。`false`・空・失敗は通さない。命令が確かめる条件は4つ。
+1. 次の命令の出力が `true`。命令は、条件がそろわない時も `gh` が失敗した時も `false` を出す。確かめる条件は4つ。
    - (a) PR 本文にある見る人の名義が、今の head に2行の判定を付けている。1行目は `判定: 直す 0件（head: <今の head の SHA>・base: <入れ先のブランチ名> <入れ先の SHA>）`、2行目は `must 0件・反証: 済み`。その名義の、本文が空でないレビューのうち最新の1件だけを見る。その1件が Comment でない、取り消されている、この2行と違う（後ろに文が続く物を含む）のどれかなら `false` になる。古い判定には戻らない。
    - (b) `CHANGES_REQUESTED` が残っていない。人ごとに、全部の head のレビューから `APPROVED`・`CHANGES_REQUESTED`・`DISMISSED` の最新の1件で見る。
-   - (c) 対応の済んでいない must が、レビューの本文と会話欄のコメントに無い。古い head への物も、対応が付くまで残っていると数える。対応は、指摘より後で判定より前に、会話欄へ `対応: <指摘の URL>` の1行と、直した commit か直さない理由を書いたコメント。指摘のコメントを後から書き換えたら、対応も判定もやり直す。
+   - (c) 未解決のスレッドが0件。書いた人・重さ・head を問わず、全ページを数える。must が残っているかは、文の中の語ではなく、この解決の印で見る。
    - (d) 判定に書いた base のブランチ名が今の入れ先と同じで、書いた SHA が今の入れ先の履歴に残っている。入れ先に commit が足されて進んだだけなら、判定はそのまま使える。入れ先を別のブランチに替えた時と、入れ先の履歴が書き換わって SHA が消えた時は `false` になり、見直して判定を出し直す。
 
-   (a) の1件も、(b) と (c) で見る物も、`OWNER`・`MEMBER`・`COLLABORATOR` の物に限る。承認（Approve）が付いているかは見ない。(c) は `must` の語で探し、`must 0件` の後に文が終わるか、読点・括弧・「です」が続く物だけを0件と読む。ほかの書き方は、残っている must と数える。must を見つけた人は本文に `must` と書き、対応のコメントには `must` の語も新しい指摘も書かない。bot がレビューの本文と会話欄に書いた指摘は命令では拾わないので、見る人が読み、返信がある事を確かめる。
+   (a) の1件と (b) で見る物は、`OWNER`・`MEMBER`・`COLLABORATOR` の物に限る。承認（Approve）が付いているかは見ない。
+
+   命令で拾えない物は、判定の後に書き換えられた文（レビューの本文・会話欄・スレッド）、本文や会話欄だけに書かれた must、返信の無いまま解決されたスレッド。見る人が読んで確かめる。
 
    命令は PR の head と base を後から取るので、途中で push されると `false` になる。確かめた後の push に備えて、マージは `gh pr merge --match-head-commit <判定の head の SHA>` で行う。このオプションは入れ先の変更を止めないので、命令はマージの直前に流す。
 
    ```bash
    (
-     R='{owner}/{repo}'; N=<番号>
+     R='{owner}/{repo}'; N=<番号>; ok=false
+     q='query($owner: String!, $name: String!, $number: Int!, $endCursor: String) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { reviewThreads(first: 100, after: $endCursor) { totalCount nodes { isResolved } pageInfo { hasNextPage endCursor } } } } }'
      reviews="$(gh api --paginate --slurp "repos/$R/pulls/$N/reviews")" &&
-     comments="$(gh api --paginate --slurp "repos/$R/issues/$N/comments")" &&
+     threads="$(gh api graphql --paginate --slurp -F owner="${R%%/*}" -F name="${R#*/}" -F number="$N" -f query="$q")" &&
      pr="$(gh api "repos/$R/pulls/$N")" &&
-     base="$(printf '%s\n' "$reviews" "$comments" "$pr" | jq -ers '
+     base="$(printf '%s\n' "$reviews" "$threads" "$pr" | jq -ers '
        def trusted: .author_association | IN("OWNER", "MEMBER", "COLLABORATOR");
        def lines: (.body // "") | sub("[\r\n]+$"; "") | split("\n") | map(rtrimstr("\r"));
-       def has_must: (.body // "") | gsub("must\\]?[ `*]*(:|：|=)?[ `*]*0 *件?(?=です|でした|[ \\r\\n、。,.・（()）`*|]|$)"; ""; "i") | test("(?<![a-z])must(?![a-z])"; "i");
-       .[0] as $rs | .[1] as $cs | .[2] as $pr
+       .[0] as $rs | .[1] as $ts | .[2] as $pr
        | (($pr.body // "") | [split("\n")[] | rtrimstr("\r") | select(startswith("見る人の名義: ")) | ltrimstr("見る人の名義: ")] | last) as $who
        | $pr.head.sha as $head
        | [$rs[][] | select(trusted)] as $r
-       | [$cs[][] | select(trusted)] as $c
+       | [$ts[].data.repository.pullRequest.reviewThreads] as $t
        | ([$rs[][] | select(.user.login == $who and (.body // "") != "")] | max_by([.submitted_at, .id])) as $v
        | ($v | lines) as $l
        | ([$l[0] // "" | capture("^判定: 直す 0件（head: (?<head>[0-9a-f]{40})・base: (?<ref>[^ ]+) (?<sha>[0-9a-f]{40})）$")] | first) as $j
-       | ([$r[] | select(.state | IN("PENDING", "DISMISSED") | not)
-            | select((.user.login == $who and (lines | length == 2 and (.[0] | test("^判定: 直す [0-9]+件（head: .*）$")) and (.[1] | test("^must [0-9]+件・反証: 済み$")))) | not)
-            | select(has_must) | {url: .html_url, at: .submitted_at}]
-          + [$c[] | select(has_must) | {url: .html_url, at: .updated_at}]) as $must
        | if ($who // "") != "" and ($head // "") != ""
            and $v.state == "COMMENTED" and $v.commit_id == $head and ($v | trusted)
            and $j.head == $head and $j.ref == $pr.base.ref and $l[1:] == ["must 0件・反証: 済み"]
            and ([$r[] | select(.state | IN("APPROVED", "CHANGES_REQUESTED", "DISMISSED"))] | group_by(.user.login // .id) | all(.[]; max_by([.submitted_at, .id]).state != "CHANGES_REQUESTED"))
-           and all($must[]; . as $m | any($c[]; .updated_at > $m.at and .updated_at <= $v.submitted_at
-             and (lines | index("対応: \($m.url)") != null and any(.[]; test("[^ ]") and (startswith("対応: ") | not)))))
-         then "\($j.sha)...\($j.ref | @uri)" else "false" end')" &&
-     if [ "$base" = false ]; then echo false; else gh api "repos/$R/compare/$base" --jq '.status == "identical" or .status == "ahead"'; fi
+           and $t[-1].pageInfo.hasNextPage == false
+           and ([$t[].nodes[]] | length == $t[-1].totalCount and all(.[]; .isResolved == true))
+         then "\($j.sha)...\($j.ref | @uri)" else false end')" &&
+     compare="$(gh api "repos/$R/compare/$base" --jq .status)" &&
+     case "$compare" in identical | ahead) ok=true ;; esac
+     echo "$ok"
    )
    ```
 
-2. 未解決のスレッドが0件。bot の指摘も数える。数えないのは、PR の作者の名義で書いた、`なぜ（自己説明）:` で始まる `pr-self-comment` の説明で、返信の無い物だけ。見る人は、指摘を `なぜ（自己説明）:` で始めない。解決済みを含む bot の指摘の全スレッドに、直した commit か直さない理由の返信がある事も確かめる。
+2. 解決済みを含む指摘の全スレッドに、直した commit の SHA か、直さない理由の返信がある（bot の指摘も同じ）。
 3. 「判断が必要」が残っていない。
 
 ## 直す人の決まり
