@@ -32,8 +32,8 @@ description: 作りが終わった head で、自分の PR を直す所が無く
 
 ## 流れ
 
-1. 見る人が差分の報告を出す。指摘は「直す」と「直さない（理由つき）」に分ける。2回目からは、前回の指摘・返信・直しだけを見る。
-2. 見る人が報告を PR に投稿し、返ってきた URL で投稿の種類と対象の commit を確かめる。判定は、本文を次の2行にした Comment レビューで残す（自分の名義の PR には Approve が付かない）。1行目は `判定: 直す N件（head: <見た head の SHA 40桁>）`、2行目は `must N件・反証: 済み`。反証（別の agent が結論を崩しにかかる確かめ）をしていなければ、判定を投稿しない。レビューの手順が本文の形を決めている時は、この2行だけの1件を別に投稿する。投稿の返り値の `user.login` が見る人の名義なので、PR 本文に `見る人の名義: <login>` の1行を書く（あれば書き換える）。
+1. 見る人が差分の報告を出す。指摘は「直す」と「直さない（理由つき）」に分ける。2回目からは、前回の指摘・返信・直しと、前に見た head から今の head までの全差分を見る。
+2. 見る人が報告を PR に投稿し、返ってきた URL で投稿の種類と対象の commit を確かめる。判定は、本文を次の2行にした Comment レビューで残す（自分の名義の PR には Approve が付かない）。1行目は `判定: 直す N件（head: <見た head の SHA 40桁>）`、2行目は `must N件・反証: 済み`。反証（別の agent が結論を崩しにかかる確かめ）をしていなければ、判定を投稿しない。レビューの手順が本文の形を決めている時は、この2行だけの1件を別に投稿する。投稿の返り値の `user.login` が見る人の名義なので、PR 本文に `見る人の名義: <login>` の1行を書く（あれば書き換える）。判定の後に、同じ名義で本文つきのレビューを出したら、判定を出し直す。
 3. 「直す」が1件以上なら、直す人が直して検査し、その回の分を1回だけ push する。スレッドごとに「直した（SHA）」か「反論（根拠）」を返す。
 4. 見る人がもう一度見て、認めた物と、理由を返した「直さない」のスレッドを resolve する。人が書いた指摘は、その人が同意した後だけ resolve する。見直したら、今の head に2の判定を投稿し直す。
 5. 「直す」が0件で「判断が必要」が残っていなければ、最後の head で手元の検査を全部流し、結果を PR に書き、下の「Ready とマージの前の確かめ」を通して Ready にする。
@@ -47,10 +47,10 @@ description: 作りが終わった head で、自分の PR を直す所が無く
 Ready にする直前と、マージする直前の両方で、次の3つがそろう事を確かめる。
 
 1. 次の命令の出力が `true`。`false`・空・失敗は通さない。命令が確かめる条件は2つ。
-   - (a) PR 本文にある見る人の名義が、今の head に2行の判定を付けている。1行目は `判定: 直す 0件（head: <今の head の SHA>）`、2行目は `must 0件・反証: 済み`。その名義の判定のうち最新の1件で見る。
+   - (a) PR 本文にある見る人の名義が、今の head に2行の判定を付けている。1行目は `判定: 直す 0件（head: <今の head の SHA>）`、2行目は `must 0件・反証: 済み`。その名義の、本文が空でないレビューのうち最新の1件だけを見る。その1件が Comment でない、取り消されている、この2行と違う（後ろに文が続く物を含む）のどれかなら `false` になる。古い判定には戻らない。
    - (b) `CHANGES_REQUESTED` が残っていない。人ごとに、全部の head のレビューから `APPROVED`・`CHANGES_REQUESTED`・`DISMISSED` の最新の1件で見る。
 
-   (a) も (b) も、`OWNER`・`MEMBER`・`COLLABORATOR` のレビューだけを数える。承認（Approve）が付いているかは見ない。命令は head を後から取るので、途中で push されると `false` になる。確かめた後の push に備えて、マージは `gh pr merge --match-head-commit <判定の head の SHA>` で行う。
+   (a) の1件も、(b) で見るレビューも、`OWNER`・`MEMBER`・`COLLABORATOR` の物に限る。承認（Approve）が付いているかは見ない。命令は head を後から取るので、途中で push されると `false` になる。確かめた後の push に備えて、マージは `gh pr merge --match-head-commit <判定の head の SHA>` で行う。
 
    ```bash
    (
@@ -61,10 +61,11 @@ Ready にする直前と、マージする直前の両方で、次の3つがそ�
        (($pr.body // "") | [split("\n")[] | rtrimstr("\r") | select(startswith("見る人の名義: ")) | ltrimstr("見る人の名義: ")] | last) as $who
        | $pr.head.sha as $head
        | [.[][] | select(.author_association | IN("OWNER", "MEMBER", "COLLABORATOR"))] as $r
-       | ([$r[] | select(.user.login == $who and .state == "COMMENTED" and ((.body // "") | startswith("判定:")))] | max_by([.submitted_at, .id])) as $v
+       | ([.[][] | select(.user.login == $who and (.body // "") != "")] | max_by([.submitted_at, .id])) as $v
        | ($who // "") != "" and ($head // "") != ""
-         and $v.commit_id == $head
-         and (($v.body // "") | split("\n") | map(rtrimstr("\r")) | .[:2]) == ["判定: 直す 0件（head: \($head)）", "must 0件・反証: 済み"]
+         and $v.state == "COMMENTED" and $v.commit_id == $head
+         and ($v.author_association | IN("OWNER", "MEMBER", "COLLABORATOR"))
+         and (($v.body // "") | sub("[\r\n]+$"; "") | split("\n") | map(rtrimstr("\r"))) == ["判定: 直す 0件（head: \($head)）", "must 0件・反証: 済み"]
          and ([$r[] | select(.state | IN("APPROVED", "CHANGES_REQUESTED", "DISMISSED"))] | group_by(.user.login // .id) | all(.[]; max_by([.submitted_at, .id]).state != "CHANGES_REQUESTED"))'
    )
    ```
