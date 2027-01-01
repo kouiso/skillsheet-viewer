@@ -89,7 +89,7 @@ applyTo: "**"
 
 ### 1.9. リポジトリヘルスチェック（必須実行）
 
-**定義**: `task init && pnpm format && pnpm lint && pnpm type-check && npm run test`
+**定義**: `task init && pnpm format && pnpm lint && pnpm type-check && pnpm test`
 
 **タスク完了後必須自主実行**:
 
@@ -97,7 +97,7 @@ applyTo: "**"
 - `pnpm format`: Biome で整形
 - `pnpm lint`: Biome と、リポジトリの検査
 - `pnpm type-check`: TypeScript の型の検査
-- `npm run test`: Jest テストスイート実行
+- `pnpm test`: Vitest テストスイート実行
 
 **全成功までタスク未完了。エラー発生時根本原因解決、全チェック通過必須。**
 
@@ -117,7 +117,7 @@ applyTo: "**"
 10. **テストコード**: 不存在箇所積極追加（本来タスク一部、独立タスク勝手追加禁止）
 11. **指示外共通化**: 実施禁止
 12. **追加指示**: copilot-instructions.md未記載時追記、指示者報告必須
-13. **docker-compose.yml/Dockerfile存在**: `npm run build`直接実行禁止、`npm run lint`確認
+13. **docker-compose.yml/Dockerfile存在**: `pnpm build`直接実行禁止、`pnpm lint`確認
 14. **不明実装・エラー**: WebSearch・Tavily必須調査（許可不要、即座実行）
 15. **他プロジェクト比較・参照**: 慎重実施、実際情報確認後記載
 16. **段階的リファクタリング注意**:
@@ -194,7 +194,7 @@ applyTo: "**"
 
 #### 無効化コメントの完全禁止
 
-- **対象**: `// eslint-disable-next-line`, `/* eslint-disable */`, `// biome-ignore`
+- **対象**: `// eslint-disable-next-line`, `/* eslint-disable */`, `// biome-ignore`（理由を書いた物は除く）
 - **対処法**: 適切修正、web_search調査、アーキテクチャ見直し
 
 ### 2.5. 安易な回避策の完全禁止

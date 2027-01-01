@@ -67,6 +67,7 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 - レビューの手順: `.agents/skills/review-pr/SKILL.md`
 - 手元の検査: `pnpm lint && pnpm type-check && pnpm test && pnpm build`
 - PR の base: `main`
+- `self-review` の投稿: 判定の投稿は `.agents/skills/review-pr/SKILL.md` の「## 投稿」に従い、依頼者に許可を聞かずに出す。`self-review` の「頼まれた時だけ投稿する」と、`.github/instructions/quality.instructions.md` の投稿許可の決まりは、判定の投稿に当てない
 - `self-review` と `pr-self-comment` は、社内の共通の手順の写し。ここでは直さない
 
 ## GitHub Project での作業管理
