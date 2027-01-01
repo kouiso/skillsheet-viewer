@@ -27,8 +27,8 @@ PR を作った後、Ready にする前に1回。push で差分が変わった�
 全部を1回の呼び出しにまとめる。`{owner}/{repo}` は今いるリポジトリに置き換わる。
 
 ```bash
-gh api 'repos/{owner}/{repo}/pulls/<番号>/reviews' -X POST --input body.json
-# body.json: {"commit_id":"<head の SHA 40桁>","event":"COMMENT","body":"","comments":[{"path":"src/a.ts","line":42,"side":"RIGHT","body":"なぜ（自己説明）: <1行>"}]}
+gh api 'repos/{owner}/{repo}/pulls/<番号>/reviews' -X POST --input /tmp/pr-<番号>-body.json
+# /tmp/pr-<番号>-body.json: {"commit_id":"<head の SHA 40桁>","event":"COMMENT","body":"","comments":[{"path":"src/a.ts","line":42,"side":"RIGHT","body":"なぜ（自己説明）: <1行>"}]}
 ```
 
 - `event` は必ず `COMMENT`。下書きのまま残さない。

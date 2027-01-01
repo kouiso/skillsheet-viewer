@@ -20,7 +20,7 @@ argument-hint: "<PR番号またはURL>"
 - `APPROVE` は、`[MUST] = 0` と `[SHOULD] = 0` と cross-review の未解決 `W = 0` が全部そろい、投稿者と PR 作者が別の時だけ。本文には、照合した head SHA・読んだ範囲・確かめた事を書く。画像だけの `APPROVE` は出さない（Phase 4b）。
 - 自動の `APPROVE` はブランチ保護の承認数を満たし得る。人の目の代わりではないので、`APPROVE` の本文に「AI の判定。人の承認ではない」と1行書く。
 - 投稿できない時（権限・名義の制限など）は、理由を1行書き、レビュー本文のコードブロックだけを返す。
-- **bot のレビューの扱い**: Devin Review は起こさず、待たず、マージの条件にしない。マージの前に、今の head への must 0件の判定が要る。検査など、ほかの条件は変えない。数える判定は、今の head への Comment レビュー1件だけ。本文の1行目は `判定: 直す 0件（head: <SHA 40桁>）`、2行目は `must 0件・反証: 済み`。下の Phase 4a・4b の投稿とは別に、この2行だけで投稿する。この判定には `投稿者:` の行を付けない。must は「直さない」に回した物と、重複として外したが直っていない物も must の件数に数える。件数が 0 でない時は、1行目と2行目にその数を書く。反証役を立てられない時は「反証未実施」と報告し、この判定も APPROVE も出さない（2d の「親のレビューだけで続ける」より、こちらを優先する）。このリポジトリで self-review を回す時は、手順2の「この1行だけ」の判定を、この2行の1件に読み替える。「Ready とマージの前の確かめ」では、2行目も確かめる。2回目からは、前に見た head から今の head までの全差分も見る。判定は、作った AI とは別のレビュー役が出し、もう1人の反証役が崩しにかかった後の物だけを数える。すでに付いている Devin Review と CodeRabbit の指摘は、重さを問わず全部に、直した commit か直さない理由を返信し、解決してからマージする。
+- **bot のレビューの扱い**: Devin Review は起こさず、待たず、マージの条件にしない。マージの前に、今の head への must 0件の判定が要る。検査など、ほかの条件は変えない。数える判定は、今の head への Comment レビュー1件だけ。本文の1行目は `判定: 直す 0件（head: <SHA 40桁>）`、2行目は `must 0件・反証: 済み`。下の Phase 4a・4b の投稿とは別に、この2行だけで投稿する。この判定には `投稿者:` の行を付けない。must は「直さない」に回した物と、重複として外したが直っていない物も must の件数に数える。件数が 0 でない時は、1行目と2行目にその数を書く。反証役を立てられない時は、何も投稿せず「反証未実施」と報告して止まる（この判定も APPROVE も COMMENT も出さない。2d の「親のレビューだけで続ける」より、こちらを優先する）。このリポジトリで self-review を回す時は、手順2の「この1行だけ」の判定を、この2行の1件に読み替える。「Ready とマージの前の確かめ」では、2行目も確かめる。2回目からは、前に見た head から今の head までの全差分も見る。判定は、作った AI とは別のレビュー役が出し、もう1人の反証役が崩しにかかった後の物だけを数える。すでに付いている Devin Review と CodeRabbit の指摘は、重さを問わず全部に、直した commit か直さない理由を返信し、解決してからマージする。
 - マージはしない。
 
 ### 配布（このリポジトリに置く）
@@ -184,7 +184,7 @@ Execute ALL before writing a single finding:
 | # | Source | Method | What to Confirm |
 |---|--------|--------|-----------------|
 | 1 | PR body | `gh pr view {number}` | Overview, scope, intentional omissions |
-| 2 | Author's self-comments | `gh api --paginate pulls/{number}/comments --jq 'select(.user.login=="AUTHOR")'` | Design decisions, "not fixing" rationale |
+| 2 | Author's self-comments | `gh api --paginate pulls/{number}/comments --jq '.[] | select(.user.login=="AUTHOR")'` | Design decisions, "not fixing" rationale |
 | 3 | Existing review comments + replies | `gh api --paginate pulls/{number}/comments` (all) | Already-resolved points, author rebuttals |
 | 4 | Related Issue body + all comments | `gh issue view {number} --comments` | Spec, requirements, acceptance criteria |
 | 5 | CI state | `gh pr checks {number}` | Must be green before flagging |
@@ -1536,7 +1536,7 @@ head が動いてやり直す時は、取り直した新しい `headRefOid` を�
    別の issue に書き、Approve の本文には書かない。
    例外は、付ける行が無い SUGGEST 以下の指摘と、Phase 3c で本文に書くと決めた1行だけ。画像の下に1件2行までで足す（Step build-h）。2e の見落としがある時は「見落とし N件」の1行も足す。根拠の行にあるインラインと本文の件数は、0 件でも書く。
    Devin の PR の時は、本文の先頭に `@devin` の行も書く。
-3. **Report and post**: 投稿前に build-v と同じ項目（PR 名・照合した head SHA・マージ可否・読んだ範囲・must / should / 未解決の異議の件数）をチャットへ返す。続けて Phase 4a の Step 0（head の SHA 確認）を行い、head が動いていたら Approve を出さず Phase 2 からやり直し、新しく読んだ head の SHA を以後の基準にする。そのうえで `POST /repos/<O>/<R>/pulls/<N>/reviews` with `event: APPROVE`, `commit_id: <Step 0 で照合した head の SHA>` and `body: <approve_body>`（`commit_id` を省くと GitHub は最新の commit に付けるため、読んでいない commit への承認になり得る）. SUGGEST 以下の指摘が残っていれば、同じ呼び出しの `comments[]` に載せる。投稿者と PR 作者が同じ時、または `APPROVE` が使えない時は `COMMENT`。この時は、手順2の `投稿者:` の行の前に結論の行（`must 0 件・should 0 件。マージ可否: はい`、残りがあれば `いいえ（何が残るか）`）を足す。
+3. **Report and post**: 反証役を立てられなかった時は、何も投稿せず「反証未実施」と報告して止まる（下の COMMENT への替えも使わず、「マージ可否: はい」を出さない）。投稿前に build-v と同じ項目（PR 名・照合した head SHA・マージ可否・読んだ範囲・must / should / 未解決の異議の件数）をチャットへ返す。続けて Phase 4a の Step 0（head の SHA 確認）を行い、head が動いていたら Approve を出さず Phase 2 からやり直し、新しく読んだ head の SHA を以後の基準にする。そのうえで `POST /repos/<O>/<R>/pulls/<N>/reviews` with `event: APPROVE`, `commit_id: <Step 0 で照合した head の SHA>` and `body: <approve_body>`（`commit_id` を省くと GitHub は最新の commit に付けるため、読んでいない commit への承認になり得る）. SUGGEST 以下の指摘が残っていれば、同じ呼び出しの `comments[]` に載せる。投稿者と PR 作者が同じ時、または `APPROVE` が使えない時は `COMMENT`。この時は、手順2の `投稿者:` の行の前に結論の行（`must 0 件・should 0 件。マージ可否: はい`、残りがあれば `いいえ（何が残るか）`）を足す。
 4. **Confirm**: 4a-post の Post-post verification を同じように行い、report the PR URL and re-display the body verbatim.
 
 **Prohibited in 4b**:

@@ -194,7 +194,7 @@ applyTo: "**"
 
 #### 無効化コメントの完全禁止
 
-- **対象**: `// eslint-disable-next-line`, `/* eslint-disable */`, `// biome-ignore`（理由を書いた物は除く）
+- **対象**: `// eslint-disable-next-line`, `/* eslint-disable */`, `// biome-ignore`（理由を書いた物は除く。`any` を通す物は理由があっても禁止）
 - **対処法**: 適切修正、web_search調査、アーキテクチャ見直し
 
 ### 2.5. 安易な回避策の完全禁止
