@@ -19,7 +19,7 @@ argument-hint: "<PR番号またはURL>"
 - `APPROVE` は、`[MUST] = 0` と `[SHOULD] = 0` と cross-review の未解決 `W = 0` が全部そろい、投稿者と PR 作者が別の時だけ。本文には、照合した head SHA・読んだ範囲・確かめた事を書く。画像だけの `APPROVE` は出さない（Phase 4b）。
 - 自動の `APPROVE` はブランチ保護の承認数を満たし得る。人の目の代わりではないので、`APPROVE` の本文に「AI の判定。人の承認ではない」と1行書く。
 - 投稿できない時（権限・名義の制限など）は、理由を1行書き、レビュー本文のコードブロックだけを返す。
-- **bot のレビューの扱い**: Devin Review は起こさず、待たず、マージの条件にしない。Ready とマージの前に、`self-review` の「Ready とマージの前の確かめ」を通す（今の head の must 0件の判定と、残っている `CHANGES_REQUESTED` と未解決のスレッドが無い事、判定の後に入れ先が替わっていない事を含む）。検査など、ほかの条件は変えない。数える判定は、今の head への Comment レビュー1件だけ。本文の1行目は `判定: 直す 0件（head: <SHA 40桁>・base: <入れ先のブランチ名> <SHA 40桁>）`、2行目は `must 0件・反証: 済み`。下の Phase 4a・4b の投稿とは別に、この2行だけで投稿する。must は必ずレビューのスレッドに付け、行を指せない must はファイル単位のスレッド（`subject_type=file`）にする。レビューの本文や会話欄だけに must を書かない。スレッドは、直した commit の SHA か、直さない理由を返信してから解決する。判定に書く base は、見始めた時に控えたブランチ名と SHA。投稿の直前に今の入れ先と比べ、別のブランチに替わった時と、控えた SHA が履歴から消えた時は見直す。判定は、ほかのレビューの投稿が全部済んだ後、最後に出す。この判定には `投稿者:` の行を付けない。判定を投稿した後、返り値の `user.login` を PR 本文の `見る人の名義: <login>` の1行に書く（あれば書き換える）。1行目の `直す N件` には直す指摘の数を書く。2行目の `must N件` には must の数を書き、「直さない」に回した物と、重複として外したが直っていない物も数える。両方が 0 の時だけ Ready にする。反証役を立てられない時は、何も投稿せず「反証未実施」と報告して止まる（この判定も APPROVE も COMMENT も出さない。2d の「親のレビューだけで続ける」より、こちらを優先する）。2回目からは、前に見た head から今の head までの全差分も見る。判定は、作った AI とは別のレビュー役が出し、もう1人の反証役が崩しにかかった後の物だけを数える。すでに付いている Devin Review と CodeRabbit の指摘は、重さを問わず全部に、直した commit か直さない理由を返信し、解決してからマージする。
+- **bot のレビューの扱い**: Devin Review は起こさず、待たず、マージの条件にしない。Ready とマージの前に、`self-review` の「Ready とマージの前の確かめ」を通す（今の head の must 0件の判定と、残っている `CHANGES_REQUESTED` と未解決のスレッドが無い事、判定の後に入れ先が替わっていない事を含む）。検査など、ほかの条件は変えない。数える判定は、今の head への Comment レビュー1件だけ。本文の1行目は `判定: 直す 0件（head: <SHA 40桁>・base: <入れ先のブランチ名> <SHA 40桁>）`、2行目は `must 0件・反証: 済み`。下の Phase 4a・4b の投稿とは別に、この2行だけで投稿する。must は必ずレビューのスレッドに付け、行を指せない must は、中身を submit する時の本文に番号を付けて書き、同じレビューでファイル単位のスレッド（`subject_type=file`）を1件につき1つ付けて `must: 本文の N 件目` とだけ書く（付け方は `self-review` の「流れ」の3）。本文や会話欄だけに書いて、スレッドを付けないままにしない。スレッドは、直した commit の SHA か、直さない理由を返信してから解決する。判定に書く base は、見始めた時に控えたブランチ名と SHA。投稿の直前に今の入れ先と比べ、別のブランチに替わった時と、控えた SHA が履歴から消えた時は見直す。判定は、ほかのレビューの投稿が全部済んだ後、最後に出す。この判定には `投稿者:` の行を付けない。判定を投稿した後、返り値の `user.login` を PR 本文の `見る人の名義: <login>` の1行に書く（あれば書き換える）。1行目の `直す N件` には直す指摘の数を書く。2行目の `must N件` には must の数を書き、「直さない」に回した物と、重複として外したが直っていない物も数える。両方が 0 の時だけ Ready にする。反証役を立てられない時は、何も投稿せず「反証未実施」と報告して止まる（この判定も APPROVE も COMMENT も出さない。2d の「親のレビューだけで続ける」より、こちらを優先する）。2回目からは、前に見た head から今の head までの全差分も見る。判定は、作った AI とは別のレビュー役が出し、もう1人の反証役が崩しにかかった後の物だけを数える。すでに付いている Devin Review と CodeRabbit の指摘は、重さを問わず全部に、直した commit か直さない理由を返信し、解決してからマージする。
 - マージはしない。
 
 ### 配布（このリポジトリに置く）
@@ -1020,7 +1020,7 @@ say in the first line that the previous round missed them. Do not present a drip
 前の回に自分が投稿した指摘と、ほかの人や bot がもう書いた指摘は見落としではない。この2つのラベルを付けず、Phase 3b.5・3c・3e の扱いに従う（まだ直っていない MUST・SHOULD は 3e の件数に残す）。前の review の本文だけに書いてある指摘（自分の分も、ほかの人や bot の分も。自分の1回目のレビューでも行う）のうち、今の head でまだ当てはまり、差分の行に付けられるのに行のスレッドが無い物は、重さを問わずインラインで付け、今回新しく出す指摘に1回だけ数える。
 round-1-miss も重さを問わず、今回の1つの review の `comments[]` にインラインで入れ、Phase 3e の件数にも数える。review の `body` に「見落とし N件」（round-1-miss の合計）と書く。
 この2つのラベルは差分の行への指摘だけに付ける。行が無い指摘（PR の本文・タイトル・紐づけ・証跡など）は今の状態への指摘なので、いつ気付いても投稿し、Phase 3e の件数にも本文の件数にも入れる。
-ただし、前の review の本文だけに書いてある、行が無い指摘は、書いたのが自分でもほかの人や bot でも、新しい指摘として書き直さない（3b.5 はファイルと行で照らすので、ここは中身が同じかで照らす。自分の1回目のレビューでも行う）。前の本文は `gh api --paginate repos/<O>/<R>/pulls/<N>/reviews` で読む。今の head でまだ当てはまると確かめた MUST・SHOULD は Phase 3e の件数に残し、今回の `body` に題と前の review の URL を1行で書く（今回新しく出す件数には入れない）。そのうち MUST は、スレッドがまだ無ければ、同じ題と URL をファイル単位のスレッドにも付ける（Step build-h。これも件数には入れない）。
+ただし、前の review の本文だけに書いてある、行が無い指摘は、書いたのが自分でもほかの人や bot でも、新しい指摘として書き直さない（3b.5 はファイルと行で照らすので、ここは中身が同じかで照らす。自分の1回目のレビューでも行う）。前の本文は `gh api --paginate repos/<O>/<R>/pulls/<N>/reviews` で読む。今の head でまだ当てはまると確かめた MUST・SHOULD は Phase 3e の件数に残し、今回の `body` に題と前の review の URL を1行で書く（今回新しく出す件数には入れない）。そのうち MUST は、スレッドがまだ無ければ、その1行に番号を付け、`must: 本文の N 件目` のスレッドも付ける（Step build-h。これも件数には入れない）。
 
 ### Phase 3: Classification, Filtering, Summary
 
@@ -1276,7 +1276,7 @@ Detection: 90% 以上の finding に保険文が付いとる = VIOLATION（信�
 
 この PR の欠陥なのに付ける行が差分に無い指摘（PR の本文・タイトル・紐づけ・証跡・差分に入っていないファイルなど）だけ、同じ review の `body` に1件2行までで書く。`comments[]` には入れない（差分外の行が1件でも混じると、422 で全部が投稿されない）。
 
-ただし MUST は `body` だけに書かず、一番関わりの深い変更ファイルに、ファイル単位のスレッド（`POST /repos/<O>/<R>/pulls/<N>/comments` に `subject_type=file`・`path`・`commit_id`・`body`）で付ける。会話欄だけにも書かない。マージの可否は、スレッドの解決の印で数えるため。
+そのうち MUST は `body` で番号を付け、同じ review で、一番関わりの深い変更ファイルにファイル単位のスレッド（`subject_type=file`）も1件につき1つ付ける。スレッドには `must: 本文の N 件目` とだけ書く（付け方は `self-review` の「流れ」の3。途中で作る下書きは、その場で submit する）。`body` や会話欄だけに書いて、スレッドを付けないままにしない。マージの可否は、スレッドの解決の印で数えるため。
 
 リリース順・どの PR を先に出すか・仕様の相談は、この差分の欠陥ではないので投稿しない。返事の「投稿しなかった指摘」に、コードブロックの外で書く。
 
@@ -1286,7 +1286,7 @@ Exception: a single PR-level comment is allowed when kouiso explicitly asks for 
 
 Detection: 今回新しく出す指摘のうち、差分の行に付けられる物が `comments[]` に無い、または `body` にも書いてある = VIOLATION（前の回のインラインのスレッドが残っている指摘と、既存スレッドへの返信に回した指摘は除く。2e で行に付け直す指摘は除かない）。
 Detection: MUST が review の `body` か会話欄だけにあり、スレッドが無い = VIOLATION。
-Detection: この PR の欠陥で付ける行が無い SHOULD 以下の指摘が `body` に無い = VIOLATION（前の review の本文にもう書いてある指摘は、ほかの人や bot が書いた分も除く。そのうちまだ直っていない MUST・SHOULD は、2e のとおり題と URL の1行を書く。SUGGEST 以下は書かない）。
+Detection: この PR の欠陥で付ける行が無い指摘が `body` に無い = VIOLATION（前の review の本文にもう書いてある指摘は、ほかの人や bot が書いた分も除く。そのうちまだ直っていない MUST・SHOULD は、2e のとおり題と URL の1行を書く。SUGGEST 以下は書かない）。
 Detection: a finding about release order, ship sequence, or spec choice appears in posted text
   (inline or review body) without kouiso asking for it this round = VIOLATION.
 Detection: a body contains `相談させてください` / `別PRで先に入れるか` / `〜は出せない前提` = VIOLATION
@@ -1361,7 +1361,7 @@ For every suggestion block:
    breaks. `[MUST]` / `[SHOULD]` stay in the internal findings list and the review report only.
    Reason: the author reads a bracketed severity token as a machine grading them. The severity
    is already carried by what the sentence says — 「〜が開けなくなります」 outranks 「〜も検討できます」
-   without a label. 残った MUST は文の中の印ではなく、スレッドの解決の印で数える（Step build-h）. Rendering the label makes a colleague's note read like linter output.
+   without a label. 残った MUST は文の中の印ではなく、スレッドの解決の印で数える。例外は、付ける行が無い MUST のスレッドに書く `must: 本文の N 件目` の1行だけ（Step build-h）. Rendering the label makes a colleague's note read like linter output.
    Detection: a posted body contains `[MUST]` / `[SHOULD]` / `[SUGGEST]` / `[Q]` / `[IMO]` /
    `[NITS]` anywhere = VIOLATION.
 2. **PR コメント本体は標準語、ただし堅くせん** — Kansai dialect is banned, but standard Japanese
@@ -1397,7 +1397,7 @@ For every suggestion block:
 | Consistent terminology | Variable names, type names match across all comments |
 | No catalog code in body | No `(BUG)` / `(CATEGORY-CODE)` appears anywhere in the posted text |
 | No tag in body | No `[MUST]` / `[SHOULD]` / `[SUGGEST]` / `[Q]` / `[IMO]` / `[NITS]` in the posted text |
-| Inline-anchorable | The comment has `path` + `startLine`/`line`; 行が無い指摘は `comments[]` に無い（Step build-h のとおり、MUST はファイル単位のスレッド、ほかは `body` か返事へ） |
+| Inline-anchorable | The comment has `path` + `startLine`/`line`; 行が無い指摘は `comments[]` に無い（Step build-h のとおり `body` か返事へ。MUST は `body` に加えて、ファイル単位のスレッドで印を付ける） |
 | Suggestion present or excused | Contiguous concrete fix → suggestion block; otherwise the body states why not |
 | Hedge present when needed | Every finding under 90% code-confidence carries one own-fallibility sentence |
 | Length limits met | Counted on this exact body (200 / 80 / 3), before posting |
@@ -1512,12 +1512,12 @@ head が動いてやり直す時は、取り直した新しい `headRefOid` を�
 **Step 2 — Post.**
 - New threads: one `POST /repos/<O>/<R>/pulls/<N>/reviews` with `commit_id`（Step 0 で照合した head の SHA）, `body`（Step build-v で決めた物だけ）and `comments[]` (path / line / side / body。複数行は start_line / start_side も). `event` は MUST か SHOULD があれば `REQUEST_CHANGES`、無ければ `COMMENT`。投稿者と PR 作者が同じ時、または `REQUEST_CHANGES` が使えない時は `COMMENT`（「## 投稿」の節）。pending にしない。
 - 判定に数える must・should が、付ける行が無く本文だけに書く新しい指摘・重複で drop した分・残置した分・自分のスレッドへの返信にした分・bot のスレッドへの返信に回した分・前の review の本文だけに書いてある、行が無い分（ほかの人や bot が書いた分も。2e）だけで、新しいスレッドが 0 件の時も、review は出す（`comments[]` は空、`event` は上と同じ規則）。既存スレッドがある分は、新しいスレッドの有無に関わらず、1件以上あれば本文に `must N 件・should N 件（既存スレッドと重複: <thread URL>）` と書く。前の review の本文だけに書いてある、行が無い分はこの N に入れず、2e の1行（題と前の review の URL）で書く。返信に付く review は `body` が空なので、返信だけでは判定が残らない。何も投稿せずに終えると、判定が PR に残らない。
-- 付ける行が無い MUST: ファイル単位のスレッドを1件ずつ `POST /repos/<O>/<R>/pulls/<N>/comments` で付ける（Step build-h）。
+- 付ける行が無い MUST がある時: 上の1回の呼び出しではなく、`event` を省いた下書きに印のスレッドを足してから、上と同じ `event` で submit する（Step build-h。付け方は `self-review` の「流れ」の3）。
 - Reply to an existing bot thread (from Phase 3b.5): REST `POST /repos/<O>/<R>/pulls/<N>/comments/<COMMENT_ID>/replies` with `@<author>` mention.
 
 **Step 3 — Report.** `投稿済み: [<TAG>] <1 行 title> — <thread URL>` を1件ずつ。最後に件数と `投稿済み一覧:` の番号付き本文。
 
-**Post-post verification**: 投稿した review を id で読み戻し、`state` が `PENDING` でない事と、「今回新しく出す指摘の件数 = インラインの件数（`GET /pulls/<N>/reviews/<REVIEW_ID>/comments?per_page=100` を `gh api --paginate` で全ページ取る）+ ファイル単位のスレッドの件数 + `body` だけの件数」になる事を確かめる。1つの指摘を別々のコメントで付けた時はコメントの数で数え（行の範囲に付けた1件は1件）、既存スレッドへの返信と前の review から残る指摘（ほかの人や bot が本文だけに書いた、行が無い分も。2e でインラインに付けた物は数える）は数えない。足りない分は1つの review にまとめて `event: COMMENT` で出し直す（最初の判定は残る。`commit_id` は最初の review と同じにする）。出し直した時は、両方の review の件数を足して比べる。`PENDING` なら `POST /pulls/<N>/reviews/<REVIEW_ID>/events` に `event` を渡して submit する。
+**Post-post verification**: 投稿した review を id で読み戻し、`state` が `PENDING` でない事と、「今回新しく出す指摘の件数 = インラインの件数（`GET /pulls/<N>/reviews/<REVIEW_ID>/comments?per_page=100` を `gh api --paginate` で全ページ取る）+ `body` だけの件数」になる事を確かめる。1つの指摘を別々のコメントで付けた時はコメントの数で数え（行の範囲に付けた1件は1件）、`subject_type` が `file` の印のスレッドは同じ一覧に出るので、インラインに1件と数えて `body` の件数には入れず、既存スレッドへの返信と前の review から残る指摘（ほかの人や bot が本文だけに書いた、行が無い分も。2e でインラインに付けた物は数える）は数えない。足りない分は1つの review にまとめて `event: COMMENT` で出し直す（最初の判定は残る。`commit_id` は最初の review と同じにする）。出し直した時は、両方の review の件数を足して比べる。`PENDING` なら `POST /pulls/<N>/reviews/<REVIEW_ID>/events` に `event` を渡して submit する。
 
 #### Phase 4b — Approve sub-flow (when Phase 3e takes the Approve branch)
 
