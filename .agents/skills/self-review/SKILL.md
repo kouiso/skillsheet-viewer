@@ -50,13 +50,13 @@ Ready にする直前と、マージする直前の両方で、次の3つがそ�
    - (a) PR 本文にある見る人の名義が、今の head に2行の判定を付けている。1行目は `判定: 直す 0件（head: <今の head の SHA>）`、2行目は `must 0件・反証: 済み`。その名義の判定のうち最新の1件で見る。
    - (b) `CHANGES_REQUESTED` が残っていない。人ごとに、全部の head のレビューから `APPROVED`・`CHANGES_REQUESTED`・`DISMISSED` の最新の1件で見る。
 
-   (a) も (b) も、`OWNER`・`MEMBER`・`COLLABORATOR` のレビューだけを数える。承認（Approve）が付いているかは見ない。
+   (a) も (b) も、`OWNER`・`MEMBER`・`COLLABORATOR` のレビューだけを数える。承認（Approve）が付いているかは見ない。命令は head を後から取るので、途中で push されると `false` になる。確かめた後の push に備えて、マージは `gh pr merge --match-head-commit <判定の head の SHA>` で行う。
 
    ```bash
    (
      R='{owner}/{repo}'; N=<番号>
-     pr="$(gh api "repos/$R/pulls/$N")" &&
      reviews="$(gh api --paginate --slurp "repos/$R/pulls/$N/reviews")" &&
+     pr="$(gh api "repos/$R/pulls/$N")" &&
      printf '%s' "$reviews" | jq --argjson pr "$pr" '
        (($pr.body // "") | [split("\n")[] | rtrimstr("\r") | select(startswith("見る人の名義: ")) | ltrimstr("見る人の名義: ")] | last) as $who
        | $pr.head.sha as $head
