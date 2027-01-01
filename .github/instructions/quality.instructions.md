@@ -89,7 +89,7 @@ applyTo: "**"
 
 ### 1.9. リポジトリヘルスチェック（必須実行）
 
-**定義**: `task init && npm run fix && npm run lint && npm run test`
+**定義**: `task init && pnpm format && pnpm lint && npm run test`
 
 **タスク完了後必須自主実行**:
 
