@@ -20,7 +20,7 @@ argument-hint: "<PR番号またはURL>"
 - `APPROVE` は、`[MUST] = 0` と `[SHOULD] = 0` と cross-review の未解決 `W = 0` が全部そろい、投稿者と PR 作者が別の時だけ。本文には、照合した head SHA・読んだ範囲・確かめた事を書く。画像だけの `APPROVE` は出さない（Phase 4b）。
 - 自動の `APPROVE` はブランチ保護の承認数を満たし得る。人の目の代わりではないので、`APPROVE` の本文に「AI の判定。人の承認ではない」と1行書く。
 - 投稿できない時（権限・名義の制限など）は、理由を1行書き、レビュー本文のコードブロックだけを返す。
-- **bot のレビューの扱い**: Devin Review は起こさず、待たず、マージの条件にしない。マージの前に、今の head への must 0件の判定が要る。検査など、ほかの条件は変えない。数える判定は、今の head への Comment レビュー1件だけ。本文の1行目は `判定: 直す 0件（head: <SHA 40桁>）`、2行目は `must 0件・反証: 済み`。下の Phase 4a・4b の投稿とは別に、この2行だけで投稿する。この判定には `投稿者:` の行を付けない。1行目の `直す N件` には直す指摘の数を書く。2行目の `must N件` には must の数を書き、「直さない」に回した物と、重複として外したが直っていない物も数える。両方が 0 の時だけ Ready にする。反証役を立てられない時は、何も投稿せず「反証未実施」と報告して止まる（この判定も APPROVE も COMMENT も出さない。2d の「親のレビューだけで続ける」より、こちらを優先する）。このリポジトリで self-review を回す時は、手順2の「この1行だけ」の判定を、この2行の1件に読み替える。「Ready とマージの前の確かめ」では、2行目も確かめる。2回目からは、前に見た head から今の head までの全差分も見る。判定は、作った AI とは別のレビュー役が出し、もう1人の反証役が崩しにかかった後の物だけを数える。すでに付いている Devin Review と CodeRabbit の指摘は、重さを問わず全部に、直した commit か直さない理由を返信し、解決してからマージする。
+- **bot のレビューの扱い**: Devin Review は起こさず、待たず、マージの条件にしない。Ready とマージの前に、`self-review` の「Ready とマージの前の確かめ」を通す（今の head の must 0件の判定と、残っている `CHANGES_REQUESTED` が無い事を含む）。検査など、ほかの条件は変えない。数える判定は、今の head への Comment レビュー1件だけ。本文の1行目は `判定: 直す 0件（head: <SHA 40桁>）`、2行目は `must 0件・反証: 済み`。下の Phase 4a・4b の投稿とは別に、この2行だけで投稿する。この判定には `投稿者:` の行を付けない。1行目の `直す N件` には直す指摘の数を書く。2行目の `must N件` には must の数を書き、「直さない」に回した物と、重複として外したが直っていない物も数える。両方が 0 の時だけ Ready にする。反証役を立てられない時は、何も投稿せず「反証未実施」と報告して止まる（この判定も APPROVE も COMMENT も出さない。2d の「親のレビューだけで続ける」より、こちらを優先する）。2回目からは、前に見た head から今の head までの全差分も見る。判定は、作った AI とは別のレビュー役が出し、もう1人の反証役が崩しにかかった後の物だけを数える。すでに付いている Devin Review と CodeRabbit の指摘は、重さを問わず全部に、直した commit か直さない理由を返信し、解決してからマージする。
 - マージはしない。
 
 ### 配布（このリポジトリに置く）
@@ -362,7 +362,7 @@ Before any review work, fetch each PR's linked Issue and exclude PRs that fail a
 | Filter | Exclude condition |
 | --- | --- |
 | PR `isDraft` | true → exclude (WIP) |
-| Human approval on the current head | the command below prints `true` (a human `APPROVED` on `headRefOid` and no human whose latest verdict on it is `CHANGES_REQUESTED`) → exclude. Anything else, including a failed command or a bot-only approval, does not exclude |
+| Review gate already passed on the current head | the command in item 1 of `self-review`'s 「Ready とマージの前の確かめ」, run with `R=<OWNER>/<REPO>` and `N=<PR_NUMBER>`, prints exactly `true` → exclude. `false`, empty output, or a failed command does not exclude. An Approve alone never excludes |
 | Linked Issue project status | NOT `Code Review` → exclude (not ready) |
 
 Issue status fetch is a 2-step process: PR → linked Issue node ID → Issue's project items.
@@ -370,8 +370,7 @@ Issue status fetch is a 2-step process: PR → linked Issue node ID → Issue's 
 ```bash
 # Step 1: get PR metadata + linked Issue node IDs
 gh pr view <PR_NUMBER> --repo <OWNER/REPO> --json isDraft,headRefOid,closingIssuesReferences
-# Human approval on the current head: prints true -> exclude. Latest verdict per human reviewer; bot reviews are ignored
-out="$(gh api --paginate --slurp repos/<OWNER>/<REPO>/pulls/<PR_NUMBER>/reviews)" && printf '%s' "$out" | jq --arg head <headRefOid> '[.[][] | select(.commit_id == $head and .user.type != "Bot" and (.state | IN("APPROVED", "CHANGES_REQUESTED", "DISMISSED")))] | group_by(.user.login) | map(max_by(.submitted_at).state) | any(. == "APPROVED") and (any(. == "CHANGES_REQUESTED") | not)'
+# Review gate: run the command from self-review (see the table above). Do not keep a second copy of it here
 # closingIssuesReferences gives Issue numbers; resolve to node IDs:
 gh api graphql -f query='{
   repository(owner:"<OWNER>", name:"<REPO>") {
@@ -1478,7 +1477,7 @@ Detection: a report/summary mentions a PR by number without its title on first m
 
 1. 結論1行（Approve するか、コメントを投稿するか。投稿者と PR 作者が同じ時は、判定も同じ行に書く: `コメントを投稿する。must N 件・should N 件。マージ可否: いいえ（残り N 件）`）。次の行に `投稿者: <login> / PR 作者: <login>`。続けて `owner/repo#N` + PR タイトル + 照合した head SHA。複数 PR の時は PBI ごとに並べ、推奨するマージ順を1行で書く。本文の先頭の並びは、`@devin`（Devin の PR だけ）→ 結論の行 → `投稿者:` → `レビュアー異議あり:`（1件1行。ある時だけ）→ `owner/repo#N` の行。Phase 3e で Approve の枝に入った時は、Phase 4b の手順2と手順3の並びに従う。
 2. 指摘ごとに、丸番号 + 題、`どうなる`、`どうする`、確信度（コードを読んで言える NN% / 実機込み NN%）、`投稿する文面`。専門語は初めて出た所に括弧で訳す。丸番号は改版でも詰め直さない。
-3. PR ごとのマージ可否: `はい` / `いいえ`（何が残るか）/ `はい（ただし<PR>のマージが先）`。赤い `reviewDecision`・失敗チェック・古い Approve だけを理由に `いいえ` と書かない（Phase 4c の3手で確かめる）。公開リポジトリでは、必要な承認・CI・未解決スレッドの条件を残したまま、Devin Review と CodeRabbit の指摘が全部直されているか返信して resolve されていることも確かめる。修正を足して head が変わる時は `はい` と書かず、`はい（ただし修正後の head で必要な承認・CI・指摘解決が先）` と書く。
+3. PR ごとのマージ可否: `はい` / `いいえ`（何が残るか）/ `はい（ただし<PR>のマージが先）`。`OWNER`・`MEMBER`・`COLLABORATOR` の `CHANGES_REQUESTED` が残る時は `いいえ` にして、取り下げる人を書く。それ以外の赤い `reviewDecision`・失敗チェック・古い Approve だけを理由に `いいえ` と書かない（Phase 4c の3手で確かめる）。公開リポジトリでは、必要な承認・CI・未解決スレッドの条件を残したまま、Devin Review と CodeRabbit の指摘が全部直されているか返信して resolve されていることも確かめる。修正を足して head が変わる時は `はい` と書かず、`はい（ただし修正後の head で必要な承認・CI・指摘解決が先）` と書く。
 
 **投稿規則の確認（各コメント）.** 投稿する各コメントに4つの規則を当てる: (1) 差分の行に付けられる指摘は全部インライン、付ける行が無い指摘は Step build-h のとおり,
 (2) a single-location fix of ≤10 lines carries a `suggestion` block and the `修正案つき` tag
@@ -1573,7 +1572,7 @@ For every unresolved thread, produce one row:
 `isResolved` を見て「未対応」と書くのと同じ誤りや。確かめる前に「詰まり」「ブロッカー」
 「マージへの一手」と呼ぶな。
 
-公開リポジトリの運用条件（bot の指摘の解決）は、GitHub が強制しなくてもマージ条件として残る。下の3手は GitHub 側の強制を調べる手順なので、この運用条件を消さず、可否欄では両方を分けて書く。
+公開リポジトリの運用条件は、GitHub が強制しなくてもマージ条件として残る。中身は bot の指摘の解決と、`self-review` の「Ready とマージの前の確かめ」（判定と、残っている `CHANGES_REQUESTED`）。下の3手は GitHub 側の強制を調べる手順なので、この運用条件を消さず、可否欄では両方を分けて書く。下の「赤い状態」の扱いは、この運用条件に当たらない値だけに当てる。
 
 止める仕組みを探す3手（3つとも走らせてから可否を言う）:
 
@@ -1592,11 +1591,11 @@ gh pr list --repo <O>/<R> --state merged --limit 5 --json number,reviewDecision,
 | 置き場所 | 何を入れるか |
 |---|---|
 | 「止める仕組みを探した結果」 | 上の3手の出力。無ければ「無い」と先に書く |
-| 「赤いけど止めてへん状態」 | CHANGES_REQUESTED / 赤いチェック / UNSTABLE / 古い Approve。赤く塗らん |
+| 「赤いけど止めてへん状態」 | 運用条件に当たらない CHANGES_REQUESTED / 赤いチェック / UNSTABLE / 古い Approve。赤く塗らん |
 
 Detection: マージ可否を答えた AND 上の3手の出力が報告に無い = VIOLATION。
 Detection: `reviewDecision` か失敗チェックを「詰まり」「ブロッカー」「必要」と書いた
-  AND それが必須設定であることを示してへん = VIOLATION。
+  AND それが必須設定であることも、上の運用条件に当たることも示してへん = VIOLATION。
 Detection: 報告で赤いけど止めてへん状態を、止める仕組みと同じ節に並べた = VIOLATION。
 
 Origin: 2026-08-25 example-org/example-web#3471。`CHANGES_REQUESTED` と赤い Vercel を
@@ -1682,6 +1681,7 @@ subagent へ渡す prompt にはこの節を貼る。
 1. **TypeScript/JavaScript**
    - `as`による型アサーション（型ユーティリティで解決すべき）
    - ネストが深すぎる条件分岐（早期リターンで解決）
+   - `any`型の使用（`: any`・`as any`・`any[]`。`// biome-ignore` に理由を書いても通さない）
    - マジックナンバー・マジックストリング（定数化すべき）
    - 同じ処理の重複（共通化・抽象化すべき）
 

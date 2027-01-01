@@ -1,6 +1,6 @@
 ---
 name: pr-self-comment
-description: PR を作った後、レビューに出す前に、差分の「なぜそう書いたか」をインラインに1行ずつ書き、1回の Comment レビューとして投稿する。PR を作る時・Ready にする時・push で行を足した時に使う。問題探しではない（それはレビューの手順でする）。
+description: PR を作った後、レビューに出す前に、差分の「なぜそう書いたか」をインラインに1行ずつ書き、1回の Comment レビューとして投稿する。PR を作る時・Ready にする時・push で行を足した時や消した時に使う。問題探しではない（それはレビューの手順でする）。
 ---
 <!-- generated-by: script/sync-agent-config.mjs from .agents/skills/pr-self-comment/SKILL.md. Edit the source, then run the script. -->
 
@@ -10,7 +10,7 @@ description: PR を作った後、レビューに出す前に、差分の「な�
 
 ## いつ
 
-PR を作った後、Ready にする前に1回。push で差分が変わったら、足した行の分だけ書く。
+PR を作った後、Ready にする前に1回。push で差分が変わったら、足した行と消した行の分だけ書く。
 
 ## 書く行と書かない行
 

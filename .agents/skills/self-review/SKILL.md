@@ -17,7 +17,7 @@ description: 作りが終わった head で、自分の PR を直す所が無く
 
 ## 対象と投稿の扱い
 
-- 対象は今の PR に決まっている。draft でも見る。draft・承認済み・課題の状態などで対象を外す段は当てない。
+- 対象は今の PR に決まっている。draft でも見る。draft・判定済み・課題の状態などで対象を外す段は当てない。
 - 投稿を人の役とする決まり（投稿や Submit は人がする、引数が無い時は投稿しない、下書きで止める、頼まれた時だけ投稿するなど）があるリポジトリでは、依頼者がこの PR への投稿をその場ではっきり頼んだ時だけ投稿する。この skill が呼ばれた事や自分で起動した事は、頼まれた事に数えない。頼まれていなければ、報告を依頼者に渡し、投稿は「未実施」として Ready にしない。決まりどうしが食い違う時は、止める方に合わせる。そういう決まりが無いリポジトリでは、下の流れどおりに投稿する。
 - 差分を見ていない時（途中で終わった、別の agent を立てられないなど）と、投稿できない時は、0件と数えない。「未実施」と理由を依頼者に伝えて止まり、Ready にしない。
 
@@ -33,7 +33,7 @@ description: 作りが終わった head で、自分の PR を直す所が無く
 ## 流れ
 
 1. 見る人が差分の報告を出す。指摘は「直す」と「直さない（理由つき）」に分ける。2回目からは、前回の指摘・返信・直しだけを見る。
-2. 見る人が報告を PR に投稿し、返ってきた URL で投稿の種類と対象の commit を確かめる。判定は、本文の1行目を `判定: 直す N件（head: <見た head の SHA 40桁>）` にした Comment レビューで残す（自分の名義の PR には Approve が付かない）。レビューの手順が本文の形を決めている時は、この1行だけの1件を別に投稿する。投稿の返り値の `user.login` が見る人の名義なので、PR 本文に `見る人の名義: <login>` の1行を書く（あれば書き換える）。
+2. 見る人が報告を PR に投稿し、返ってきた URL で投稿の種類と対象の commit を確かめる。判定は、本文を次の2行にした Comment レビューで残す（自分の名義の PR には Approve が付かない）。1行目は `判定: 直す N件（head: <見た head の SHA 40桁>）`、2行目は `must N件・反証: 済み`。反証（別の agent が結論を崩しにかかる確かめ）をしていなければ、判定を投稿しない。レビューの手順が本文の形を決めている時は、この2行だけの1件を別に投稿する。投稿の返り値の `user.login` が見る人の名義なので、PR 本文に `見る人の名義: <login>` の1行を書く（あれば書き換える）。
 3. 「直す」が1件以上なら、直す人が直して検査し、その回の分を1回だけ push する。スレッドごとに「直した（SHA）」か「反論（根拠）」を返す。
 4. 見る人がもう一度見て、認めた物と、理由を返した「直さない」のスレッドを resolve する。人が書いた指摘は、その人が同意した後だけ resolve する。見直したら、今の head に2の判定を投稿し直す。
 5. 「直す」が0件で「判断が必要」が残っていなければ、最後の head で手元の検査を全部流し、結果を PR に書き、下の「Ready とマージの前の確かめ」を通して Ready にする。
@@ -46,11 +46,27 @@ description: 作りが終わった head で、自分の PR を直す所が無く
 
 Ready にする直前と、マージする直前の両方で、次の3つがそろう事を確かめる。
 
-1. 次の出力が今の head の SHA で始まり、続く行が「直す 0件」で、行の中の SHA も今の head。違えば、今の head でやり直す。返信と `pr-self-comment` も `commit_id` の付いた review になるので、`commit_id` だけで決めない。ほかの人も同じ書き出しで投稿できるので、PR 本文にある見る人の名義で絞る。出力が空の時もやり直す。
+1. 次の命令の出力が `true`。`false`・空・失敗は通さない。命令が確かめる条件は2つ。
+   - (a) PR 本文にある見る人の名義が、今の head に2行の判定を付けている。1行目は `判定: 直す 0件（head: <今の head の SHA>）`、2行目は `must 0件・反証: 済み`。その名義の判定のうち最新の1件で見る。
+   - (b) `CHANGES_REQUESTED` が残っていない。人ごとに、全部の head のレビューから `APPROVED`・`CHANGES_REQUESTED`・`DISMISSED` の最新の1件で見る。
+
+   (a) も (b) も、`OWNER`・`MEMBER`・`COLLABORATOR` のレビューだけを数える。承認（Approve）が付いているかは見ない。
 
    ```bash
-   export WHO="$(gh api 'repos/{owner}/{repo}/pulls/<番号>' --jq '(.body // "") | split("\n")[] | rtrimstr("\r") | select(startswith("見る人の名義: ")) | ltrimstr("見る人の名義: ")' | tail -1)"
-   out="$(gh api --paginate 'repos/{owner}/{repo}/pulls/<番号>/reviews' --jq '.[] | select(.user.login == env.WHO and (.body | startswith("判定:"))) | "\(.commit_id) \(.body | split("\n")[0])"')" && printf '%s\n' "$out" | tail -1
+   (
+     R='{owner}/{repo}'; N=<番号>
+     pr="$(gh api "repos/$R/pulls/$N")" &&
+     reviews="$(gh api --paginate --slurp "repos/$R/pulls/$N/reviews")" &&
+     printf '%s' "$reviews" | jq --argjson pr "$pr" '
+       (($pr.body // "") | [split("\n")[] | rtrimstr("\r") | select(startswith("見る人の名義: ")) | ltrimstr("見る人の名義: ")] | last) as $who
+       | $pr.head.sha as $head
+       | [.[][] | select(.author_association | IN("OWNER", "MEMBER", "COLLABORATOR"))] as $r
+       | ([$r[] | select(.user.login == $who and .state == "COMMENTED" and ((.body // "") | startswith("判定:")))] | max_by([.submitted_at, .id])) as $v
+       | ($who // "") != "" and ($head // "") != ""
+         and $v.commit_id == $head
+         and (($v.body // "") | split("\n") | map(rtrimstr("\r")) | .[:2]) == ["判定: 直す 0件（head: \($head)）", "must 0件・反証: 済み"]
+         and ([$r[] | select(.state | IN("APPROVED", "CHANGES_REQUESTED", "DISMISSED"))] | group_by(.user.login // .id) | all(.[]; max_by([.submitted_at, .id]).state != "CHANGES_REQUESTED"))'
+   )
    ```
 
 2. 未解決のスレッドが0件。bot の指摘も数える。数えないのは、PR の作者の名義で書いた、`なぜ（自己説明）:` で始まる `pr-self-comment` の説明で、返信の無い物だけ。見る人は、指摘を `なぜ（自己説明）:` で始めない。解決済みを含む bot の指摘の全スレッドに、直した commit か直さない理由の返信がある事も確かめる。
