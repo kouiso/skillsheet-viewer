@@ -361,7 +361,7 @@ Before any review work, fetch each PR's linked Issue and exclude PRs that fail a
 | Filter | Exclude condition |
 | --- | --- |
 | PR `isDraft` | true → exclude (WIP) |
-| Approval on the current head | an `APPROVED` review whose `commit_id` equals `headRefOid` → exclude (already approved). An approval on an older head does not exclude |
+| Human approval on the current head | the command below prints `true` (a human `APPROVED` on `headRefOid` and no human whose latest verdict on it is `CHANGES_REQUESTED`) → exclude. Anything else, including a failed command or a bot-only approval, does not exclude |
 | Linked Issue project status | NOT `Code Review` → exclude (not ready) |
 
 Issue status fetch is a 2-step process: PR → linked Issue node ID → Issue's project items.
@@ -369,8 +369,8 @@ Issue status fetch is a 2-step process: PR → linked Issue node ID → Issue's 
 ```bash
 # Step 1: get PR metadata + linked Issue node IDs
 gh pr view <PR_NUMBER> --repo <OWNER/REPO> --json isDraft,headRefOid,closingIssuesReferences
-# commit_id of every approval; compare each with headRefOid
-gh api --paginate repos/<OWNER>/<REPO>/pulls/<PR_NUMBER>/reviews --jq '.[] | select(.state=="APPROVED") | .commit_id'
+# Human approval on the current head: prints true -> exclude. Latest verdict per human reviewer; bot reviews are ignored
+out="$(gh api --paginate --slurp repos/<OWNER>/<REPO>/pulls/<PR_NUMBER>/reviews)" && printf '%s' "$out" | jq --arg head <headRefOid> '[.[][] | select(.commit_id == $head and .user.type != "Bot" and (.state | IN("APPROVED", "CHANGES_REQUESTED", "DISMISSED")))] | group_by(.user.login) | map(max_by(.submitted_at).state) | any(. == "APPROVED") and (any(. == "CHANGES_REQUESTED") | not)'
 # closingIssuesReferences gives Issue numbers; resolve to node IDs:
 gh api graphql -f query='{
   repository(owner:"<OWNER>", name:"<REPO>") {

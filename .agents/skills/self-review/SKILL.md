@@ -50,7 +50,7 @@ Ready にする直前と、マージする直前の両方で、次の3つがそ�
 
    ```bash
    export WHO="$(gh api 'repos/{owner}/{repo}/pulls/<番号>' --jq '(.body // "") | split("\n")[] | rtrimstr("\r") | select(startswith("見る人の名義: ")) | ltrimstr("見る人の名義: ")' | tail -1)"
-   gh api --paginate 'repos/{owner}/{repo}/pulls/<番号>/reviews' --jq '.[] | select(.user.login == env.WHO and (.body | startswith("判定:"))) | "\(.commit_id) \(.body | split("\n")[0])"' | tail -1
+   out="$(gh api --paginate 'repos/{owner}/{repo}/pulls/<番号>/reviews' --jq '.[] | select(.user.login == env.WHO and (.body | startswith("判定:"))) | "\(.commit_id) \(.body | split("\n")[0])"')" && printf '%s\n' "$out" | tail -1
    ```
 
 2. 未解決のスレッドが0件。bot の指摘も数える。数えないのは、PR の作者の名義で書いた、`なぜ（自己説明）:` で始まる `pr-self-comment` の説明で、返信の無い物だけ。見る人は、指摘を `なぜ（自己説明）:` で始めない。解決済みを含む bot の指摘の全スレッドに、直した commit か直さない理由の返信がある事も確かめる。
