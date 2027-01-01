@@ -89,13 +89,14 @@ applyTo: "**"
 
 ### 1.9. リポジトリヘルスチェック（必須実行）
 
-**定義**: `task init && pnpm format && pnpm lint && npm run test`
+**定義**: `task init && pnpm format && pnpm lint && pnpm type-check && npm run test`
 
 **タスク完了後必須自主実行**:
 
 - `task init`: Docker環境初期化、依存関係インストール、DB リセット・シーディング
 - `pnpm format`: Biome で整形
 - `pnpm lint`: Biome と、リポジトリの検査
+- `pnpm type-check`: TypeScript の型の検査
 - `npm run test`: Jest テストスイート実行
 
 **全成功までタスク未完了。エラー発生時根本原因解決、全チェック通過必須。**
