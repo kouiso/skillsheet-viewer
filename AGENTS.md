@@ -62,6 +62,13 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 
 <!-- END:nextjs-agent-rules -->
 
+## 共通 skill の読み替え
+
+- レビューの手順: `.agents/skills/review-pr/SKILL.md`
+- 手元の検査: `pnpm lint && pnpm type-check && pnpm test && pnpm build`
+- PR の base: `main`
+- `self-review` と `pr-self-comment` は、社内の共通の手順の写し。ここでは直さない
+
 ## GitHub Project での作業管理
 
 - この repo のボードの設定は `.github/scrum-board.yml` にある
