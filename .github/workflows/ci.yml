@@ -130,6 +130,18 @@ jobs:
         if: matrix.check-type == 'build'
         run: bash .github/ci/run.sh build
 
+      # 閲覧コード・e2e ユーザーのパスワード・閲覧 cookie の署名鍵は実行ごとに作る。DB もアプリもこの job の中だけなので、
+      # 固定の値を持つ理由がなく、失敗時の trace や画面写真に写っても他では使えない。
+      # step の env はここで GITHUB_ENV に入れた値を上書きするため、後続の step では指定しない。
+      - name: Generate throwaway E2E credentials
+        if: matrix.check-type == 'e2e' && needs.changes.outputs.docs_only != 'true'
+        run: |
+          for name in E2E_PASSWORD SESSION_SECRET VIEWER_CODE; do
+            value=$(openssl rand -hex 32)
+            echo "::add-mask::$value"
+            echo "$name=$value" >> "$GITHUB_ENV"
+          done
+
       # e2e は実行ごとに自分専用の使い捨て DB を持つ（正本の共有 DB には接続しない #346）。
       # 以前は共有 DB を実行冒頭で drop + create していたため、別の実行と同時に走ると互いの DB を消し合い、
       # 全 run を 1 本ずつに直列化していた。待機枠は 1 つだけで、新しい実行が来ると古い待機は cancel され、
@@ -140,15 +152,10 @@ jobs:
         if: matrix.check-type == 'e2e' && needs.changes.outputs.docs_only != 'true'
         env:
           BETTER_AUTH_SECRET: ${{ secrets.BETTER_AUTH_SECRET }}
-          # 捨て用アカウントの平文既定値。公開リポジトリに置く値なので使い捨て DB 上の一時ユーザーにだけ使う（#348）。
-          # secret 側に E2E_PASSWORD を置けばそちらが優先される。
-          E2E_PASSWORD: ${{ secrets.E2E_PASSWORD || 'E2e-test-pass-99' }}
-          SESSION_SECRET: ${{ secrets.SESSION_SECRET }}
-          VIEWER_CODE: ${{ secrets.VIEWER_CODE }}
           REVALIDATE_SECRET: ${{ secrets.REVALIDATE_SECRET }}
         run: |
           # fork の PR には secrets が渡らない。空のまま進むと認証で全部が赤くなり原因が分かりにくいので、先に止める。
-          for name in SESSION_SECRET VIEWER_CODE REVALIDATE_SECRET; do
+          for name in REVALIDATE_SECRET; do
             if [ -z "${!name}" ]; then
               echo "::error::secrets.$name が空（fork の PR では secrets が渡らない）。e2e は secrets のある実行でだけ動かせる。"
               exit 1
@@ -178,8 +185,6 @@ jobs:
           # GITHUB_ENV へ渡した値を使う（owner の作成に使った値と食い違わせないため、ここでは上書きしない）。
           # NODE_OPTIONS は全ての node プロセスに効くので、DB に入るこの step だけに付ける。
           NODE_OPTIONS: --import ${{ github.workspace }}/script/isolated-neon-preload.mjs
-          SESSION_SECRET: ${{ secrets.SESSION_SECRET }}
-          VIEWER_CODE: ${{ secrets.VIEWER_CODE }}
           # secrets.* へ置く（vars.* は秘密管理の対象外で、マスクも権限分離も効かない #348）
           REVALIDATE_SECRET: ${{ secrets.REVALIDATE_SECRET }}
         # playwright は起動時に test-results/ 全体を消去する。headless-e2e の証跡
@@ -192,8 +197,6 @@ jobs:
         env:
           BETTER_AUTH_URL: http://127.0.0.1:3210
           NODE_OPTIONS: --import ${{ github.workspace }}/script/isolated-neon-preload.mjs
-          SESSION_SECRET: ${{ secrets.SESSION_SECRET }}
-          VIEWER_CODE: ${{ secrets.VIEWER_CODE }}
           REVALIDATE_SECRET: ${{ secrets.REVALIDATE_SECRET }}
         run: bash .github/ci/run.sh headless
 
