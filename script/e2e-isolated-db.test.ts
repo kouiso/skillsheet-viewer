@@ -135,10 +135,23 @@ describe('ci.yml の e2e', () => {
 
   it('secrets が空（fork の PR）なら、DB を立てる前に分かる形で止まる', () => {
     const body = stepBody('Start isolated E2E database');
-    for (const name of ['SESSION_SECRET', 'VIEWER_CODE', 'REVALIDATE_SECRET']) {
+    for (const name of ['REVALIDATE_SECRET']) {
       expect(body).toContain(`${name}: \${{ secrets.${name} }}`);
     }
     expect(body.indexOf('exit 1')).toBeLessThan(body.indexOf('./script/e2e-isolated-db.sh up'));
+  });
+
+  it('閲覧コード・パスワード・署名鍵は、DB を立てる前にこの実行用の値を作って後続の step へ渡す', () => {
+    const body = stepBody('Generate throwaway E2E credentials');
+    for (const name of ['E2E_PASSWORD', 'SESSION_SECRET', 'VIEWER_CODE']) {
+      expect(body).toContain(name);
+    }
+    expect(body).toContain('>> "$GITHUB_ENV"');
+    expect(stepAt('Generate throwaway E2E credentials')).toBeLessThan(stepAt('Start isolated E2E database'));
+  });
+
+  it('実行ごとに作る値を、共有の secret から読まない', () => {
+    expect(ci).not.toMatch(/secrets\.(E2E_PASSWORD|SESSION_SECRET|VIEWER_CODE)\b/);
   });
 
   it('立ち上げの出力を後続の step へ渡す', () => {
