@@ -1222,7 +1222,7 @@ describe('BuilderClient', () => {
     fireEvent.change(screen.getByPlaceholderText('値'), { target: { value: 'テスト値' } });
     fireEvent.click(screen.getByRole('button', { name: /保存/ }));
 
-    await waitFor(() => expect(mockSave).toHaveBeenCalledTimes(1));
+    expect(mockSave).toHaveBeenCalledTimes(1);
     const profileData = mockSave.mock.calls[0][0].blocks[0].data;
     expect(Object.hasOwn(profileData.meta, '__proto__')).toBe(true);
     expect(Object.getOwnPropertyDescriptor(profileData.meta, '__proto__')?.value).toBe('テスト値');

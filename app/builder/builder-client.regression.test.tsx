@@ -131,7 +131,7 @@ afterEach(() => {
 });
 
 describe('共通ワークスペースのブロック帰属回帰', () => {
-  it('削除Undoは未確定プロフィール値・ID・順序を戻し、削除後の別ブロック編集を上書きしない', async () => {
+  it('削除Undoは未確定プロフィール値・ID・順序を戻し、削除後の別ブロック編集を上書きしない', () => {
     const blocks: Block[] = [
       {
         id: 'profile-undo',
@@ -153,7 +153,7 @@ describe('共通ワークスペースのブロック帰属回帰', () => {
     expect(mockSave).not.toHaveBeenCalled();
     fireEvent.change(screen.getByRole('textbox', { name: '項目名' }), { target: { value: '独自' } });
     fireEvent.click(screen.getByRole('button', { name: '保存' }));
-    await waitFor(() => expect(mockSave).toHaveBeenCalled());
+    expect(mockSave).toHaveBeenCalled();
     expect(latestBlocks().map((block) => block.id)).toEqual(['profile-undo', 'text-undo']);
     expect(latestBlocks()[0]).toMatchObject({ data: { meta: { 独自: '未確定の本人入力' } } });
     expect(latestBlocks()[1]).toMatchObject({ order: 1, data: { markdown: '削除後の補足編集' } });
@@ -182,12 +182,11 @@ describe('共通ワークスペースのブロック帰属回帰', () => {
     expect(screen.getByRole('textbox', { name: '項目名' })).toHaveValue('');
     expect(screen.getByRole('textbox', { name: '値' })).toHaveValue('Aの編集中値');
     fireEvent.change(screen.getByRole('textbox', { name: '項目名' }), { target: { value: '独自A' } });
-    await user.click(screen.getByRole('button', { name: '保存' }));
-    await waitFor(() =>
-      expect(
-        (latestBlocks().find((block) => block.id === 'profile-A') as Extract<Block, { type: 'profile' }>).data.meta,
-      ).toEqual({ 独自A: 'Aの編集中値' }),
-    );
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+    expect(mockSave).toHaveBeenCalled();
+    expect(
+      (latestBlocks().find((block) => block.id === 'profile-A') as Extract<Block, { type: 'profile' }>).data.meta,
+    ).toEqual({ 独自A: 'Aの編集中値' });
     expect(
       (latestBlocks().find((block) => block.id === 'profile-B') as Extract<Block, { type: 'profile' }>).data.meta,
     ).toEqual({ 独自B: 'Bの編集値' });
@@ -244,8 +243,7 @@ describe('共通ワークスペースのブロック帰属回帰', () => {
     expect(screen.getByRole('textbox', { name: '値' })).toHaveValue('文書データにはまだ反映していない合成入力');
   });
 
-  it('A案件/B案件/CテキストでB→C→C削除後は表示と保存対象がAへ揃う', async () => {
-    const user = userEvent.setup();
+  it('A案件/B案件/CテキストでB→C→C削除後は表示と保存対象がAへ揃う', () => {
     const a = project('A', 0);
     const b = project('B', 1);
     render(
@@ -264,8 +262,8 @@ describe('共通ワークスペースのブロック帰属回帰', () => {
       'true',
     );
     fireEvent.change(screen.getByRole('textbox', { name: '案件タイトル' }), { target: { value: '削除後のA編集' } });
-    await user.click(screen.getByRole('button', { name: '保存' }));
-    await waitFor(() => expect(mockSave).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+    expect(mockSave).toHaveBeenCalled();
     expect(latestBlocks().map((block) => block.id)).toEqual(['A', 'B']);
     expect(latestBlocks()[0]).toMatchObject({ data: { items: [{ title: '削除後のA編集' }] } });
     expect(latestBlocks()[1]).toEqual(b);
@@ -324,8 +322,8 @@ describe('共通ワークスペースのブロック帰属回帰', () => {
     await user.click(within(dialog).getByRole('button', { name: 'この時点に戻す' }));
     await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'この時点に戻す' }));
     expect(screen.getByRole('textbox', { name: '案件タイトル' })).toHaveValue('Bの復元内容');
-    await user.click(screen.getByRole('button', { name: '保存' }));
-    await waitFor(() => expect(mockSave).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+    expect(mockSave).toHaveBeenCalled();
     expect(latestBlocks()[0]).toMatchObject({ id: 'B', data: { items: [{ title: 'Bの復元内容' }] } });
     if (operation === '並べ替え') expect(latestBlocks()[1]).toEqual({ ...a, order: 1 });
     expect(localStorage.getItem(historyStorageKey(props.activeSheetId))).toBe(legacyRaw);
