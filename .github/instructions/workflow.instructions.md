@@ -57,8 +57,8 @@ applyTo: "**"
 - サーバー起動状態（`lsof`, `docker ps`）
 - ログ出力（`docker logs`, アプリケーションログ）
 - API動作（`curl`, `grpcurl`）
-- テスト結果（`npm test`等）
-- ビルド結果（`npm run build`等）
+- テスト結果（`pnpm test`等）
+- ビルド結果（`pnpm build`等）
 
 #### 外部情報
 - 公式ドキュメント（WebSearch, WebFetch, Tavily）
@@ -235,7 +235,7 @@ MCPは「AIの手足」である。使えるツールがあるのに使わない
 - エラー発見 → 原因特定 → 修正 → 再実行
 
 ✅ **テスト実行・検証**
-- `npm test` → テスト実行
+- `pnpm test` → テスト実行
 - `task test` → タスクランナー経由テスト
 - 失敗 → ログ分析 → 修正 → 再実行
 

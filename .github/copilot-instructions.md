@@ -32,7 +32,7 @@ description: 世界最高峰のエンジニアAI統合システム Ver. 2.0
 |-----------|------|
 | [core-mission.instructions.md](instructions/core-mission.instructions.md) | AIの最重要任務、究極目標、作業量に関する絶対原則、影響範囲調査義務、ドキュメント遵守原則 |
 | [workflow.instructions.md](instructions/workflow.instructions.md) | 自律的情報収集、AI完全自律実行、Deep Analysis & Planning、実装、品質保証、ショートカットエイリアス |
-| [quality.instructions.md](instructions/quality.instructions.md) | 実装ルール、絶対禁止事項、ESLint規約、品質基準、リポジトリヘルスチェック |
+| [quality.instructions.md](instructions/quality.instructions.md) | 実装ルール、絶対禁止事項、lint の規約、品質基準、リポジトリヘルスチェック |
 | [git.instructions.md](instructions/git.instructions.md) | Gitブランチ運用、Commit Fix、PRルール、Issue管理、プロジェクトナレッジベース |
 | [typescript.instructions.md](instructions/typescript.instructions.md) | TypeScript型安全性規約、any/as禁止、型ユーティリティ活用義務（*.ts, *.tsx専用） |
 | [trial-and-error.instructions.md](instructions/trial-and-error.instructions.md) | ユーザー負担ゼロ原則、完全自律検証、エラー隠蔽禁止、冪等性担保 |
