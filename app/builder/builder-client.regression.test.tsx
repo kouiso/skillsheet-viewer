@@ -182,12 +182,11 @@ describe('共通ワークスペースのブロック帰属回帰', () => {
     expect(screen.getByRole('textbox', { name: '項目名' })).toHaveValue('');
     expect(screen.getByRole('textbox', { name: '値' })).toHaveValue('Aの編集中値');
     fireEvent.change(screen.getByRole('textbox', { name: '項目名' }), { target: { value: '独自A' } });
-    await user.click(screen.getByRole('button', { name: '保存' }));
-    await waitFor(() =>
-      expect(
-        (latestBlocks().find((block) => block.id === 'profile-A') as Extract<Block, { type: 'profile' }>).data.meta,
-      ).toEqual({ 独自A: 'Aの編集中値' }),
-    );
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+    expect(mockSave).toHaveBeenCalled();
+    expect(
+      (latestBlocks().find((block) => block.id === 'profile-A') as Extract<Block, { type: 'profile' }>).data.meta,
+    ).toEqual({ 独自A: 'Aの編集中値' });
     expect(
       (latestBlocks().find((block) => block.id === 'profile-B') as Extract<Block, { type: 'profile' }>).data.meta,
     ).toEqual({ 独自B: 'Bの編集値' });
